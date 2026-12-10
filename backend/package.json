@@ -1,0 +1,49 @@
+{
+  "name": "virtualassistant-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.3.0 <23"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:deploy": "prisma migrate deploy",
+    "prisma:studio": "prisma studio",
+    "mcp": "tsx src/modules/mcp/mcp.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.4",
+    "@pravnix/ai-chunking": "file:../../../AIPlatformNode/packages/chunking",
+    "@pravnix/ai-embeddings-abstractions": "file:../../../AIPlatformNode/packages/embeddings-abstractions",
+    "@pravnix/ai-embeddings-core": "file:../../../AIPlatformNode/packages/embeddings-core",
+    "@pravnix/ai-node": "file:../../../AIPlatformNode/packages/node",
+    "@pravnix/ai-rag-abstractions": "file:../../../AIPlatformNode/packages/rag-abstractions",
+    "@pravnix/ai-rag-core": "file:../../../AIPlatformNode/packages/rag-core",
+    "@pravnix/ai-vector-abstractions": "file:../../../AIPlatformNode/packages/vector-abstractions",
+    "@prisma/client": "^5.22.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.1",
+    "helmet": "^8.0.0",
+    "pg": "^8.13.0",
+    "pino": "^9.5.0",
+    "pino-http": "^10.3.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.9.0",
+    "@types/pg": "^8.11.0",
+    "prisma": "^5.22.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  }
+}

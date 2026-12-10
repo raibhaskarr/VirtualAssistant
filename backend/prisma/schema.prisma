@@ -1,0 +1,59 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// What surface the entry was captured from. Free-text would be fine for Sprint 4 but a narrow enum
+/// prevents typos from fragmenting the "where did this come from" dimension, and the set is small
+/// enough that adding to it is a cheap migration when a new surface arrives.
+enum EntrySource {
+  WEB
+  MCP
+  API
+  CLI
+}
+
+/// A single captured piece of text — a decision, a snippet, an idea. The body is chunked + embedded
+/// into the AIPlatformNode-managed vector table (see env.VA_VECTOR_TABLE). Prisma does not know
+/// about that table; the cross-reference is via `metadata.entryId` on every chunk.
+model Entry {
+  id        String      @id @default(uuid()) @db.Uuid
+  /// Optional short label a user types / an LLM draws from the first line. Null means "untitled".
+  title     String?
+  /// The full captured text. Chunks are derived from this at capture time; re-generated if the
+  /// text is later edited (not shipped in Sprint 4 — edit flow is deferred).
+  text      String
+  source    EntrySource
+  /// Free-text tags (e.g. `#aiplatform-adr`, `#bhaskar-agent`). Structure deferred until a query
+  /// genuinely needs it — see the handoff's "free-text tags" decision.
+  tags      String[]    @default([])
+  /// Opaque product metadata JSON. Platform-side chunk metadata (documentId, chunkIndex,
+  /// startChar, endChar) is set by AIPlatformNode on the vector rows, not here.
+  metadata  Json        @default("{}")
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@index([source, createdAt])
+  @@index([createdAt])
+}
+
+/// Append-only audit of every significant action — captures, deletes, searches, MCP calls. Lets
+/// us answer "what did I do last week" + "why is this entry here" without rebuilding from logs.
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  /// e.g. "entry.captured", "entry.deleted", "search.performed", "mcp.search_memory"
+  action    String
+  /// Optional subject id (entry id, search query hash, etc.) — plain uuid or string, not a relation
+  /// so audit survives deletion of the subject.
+  subjectId String?
+  /// JSON payload with action-specific fields. Kept opaque; never queried beyond the action name.
+  payload   Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  @@index([action, createdAt])
+  @@index([createdAt])
+}

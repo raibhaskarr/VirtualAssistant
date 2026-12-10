@@ -1,0 +1,23 @@
+{
+  "name": "virtual-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bhaskar's virtualAssistant — capture + search product consuming AIPlatformNode. Phase B of the AIPlatformNode plan.",
+  "engines": {
+    "node": ">=22.3.0 <23"
+  },
+  "workspaces": [
+    "backend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --prefix backend",
+    "build": "npm run build --prefix backend",
+    "typecheck": "npm run typecheck --prefix backend",
+    "test": "npm run test --prefix backend",
+    "migrate": "npm run prisma:deploy --prefix backend",
+    "mcp": "npm run mcp --prefix backend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}
