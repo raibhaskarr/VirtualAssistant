@@ -8,8 +8,8 @@ After=sockets.target
 Type=simple
 # Loaded from the deploy's gitignored .env. systemd's EnvironmentFile parses `KEY=value` lines; it
 # does not run shell expansion, so no `$` substitutions. Comments and blank lines are fine.
-EnvironmentFile=%h/virtualAssistant/.env
-WorkingDirectory=%h/virtualAssistant/backend
+EnvironmentFile=%h/tradesocio/virtualAssistant/.env
+WorkingDirectory=%h/tradesocio/virtualAssistant/backend
 ExecStart=/usr/bin/env node dist/server.js
 # Restart on crash; back off between restarts so a config error doesn't thrash the box.
 Restart=on-failure

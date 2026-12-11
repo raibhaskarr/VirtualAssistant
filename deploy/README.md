@@ -73,17 +73,18 @@ On the box:
 ```bash
 cd ~
 git clone https://github.com/raibhaskarr/AIPlatformNode.git
-git clone https://github.com/raibhaskarr/VirtualAssistant.git virtualAssistant
+mkdir -p ~/tradesocio
+git clone https://github.com/raibhaskarr/VirtualAssistant.git ~/tradesocio/virtualAssistant
 ```
 
 (The deploy script will keep both in sync going forward; this is just the initial clone.)
 
 ### 6. `.env` on the box
 
-On the box, create `~/virtualAssistant/.env` with real values:
+On the box, create `~/tradesocio/virtualAssistant/.env` with real values:
 
 ```bash
-cat > ~/virtualAssistant/.env <<'EOF'
+cat > ~/tradesocio/virtualAssistant/.env <<'EOF'
 NODE_ENV=production
 PORT=3030
 LOG_LEVEL=info
@@ -94,7 +95,7 @@ VA_VECTOR_TABLE=va_chunks
 # OPENAI_API_KEY=
 # VOYAGE_API_KEY=
 EOF
-chmod 600 ~/virtualAssistant/.env
+chmod 600 ~/tradesocio/virtualAssistant/.env
 ```
 
 Fill in the `DATABASE_URL` for the already-deployed Postgres. The vector table + HNSW index are
@@ -107,8 +108,8 @@ succeeded:
 
 ```bash
 cd ~/AIPlatformNode && npm ci && npm run build
-cd ~/virtualAssistant && npm ci
-cd ~/virtualAssistant/backend && npx prisma generate && npx prisma migrate deploy && npm run build
+cd ~/tradesocio/virtualAssistant && npm ci
+cd ~/tradesocio/virtualAssistant/backend && npx prisma generate && npx prisma migrate deploy && npm run build
 
 systemctl --user start virtualassistant
 systemctl --user status virtualassistant --no-pager

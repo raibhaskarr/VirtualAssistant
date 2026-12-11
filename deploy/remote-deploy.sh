@@ -21,7 +21,7 @@ if [[ -z "$TARGET_SHA" ]]; then
 fi
 
 AIP_DIR="$HOME/AIPlatformNode"
-VA_DIR="$HOME/virtualAssistant"
+VA_DIR="$HOME/tradesocio/virtualAssistant"
 AIP_REPO="https://github.com/raibhaskarr/AIPlatformNode.git"
 VA_REPO="https://github.com/raibhaskarr/VirtualAssistant.git"
 
@@ -50,6 +50,7 @@ log "building AIPlatformNode"
 # --- 2. virtualAssistant. Hard-reset to the SHA the workflow is deploying. ---
 if [[ ! -d "$VA_DIR/.git" ]]; then
   log "cloning virtualAssistant into $VA_DIR"
+  mkdir -p "$(dirname "$VA_DIR")"
   git clone "$VA_REPO" "$VA_DIR"
 fi
 
