@@ -90,7 +90,6 @@ jobs:
           MCP_USER_EMAIL: ${{ secrets.MCP_USER_EMAIL }}
           GITHUB_WEBHOOK_SECRET: ${{ secrets.GITHUB_WEBHOOK_SECRET }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
         run: |
           # Build .env on the runner (secrets are available here) and pipe it to the server.
@@ -104,7 +103,6 @@ jobs:
             [ -n "${MCP_USER_EMAIL}" ]         && echo "MCP_USER_EMAIL=${MCP_USER_EMAIL}"                 || true
             [ -n "${GITHUB_WEBHOOK_SECRET}" ]  && echo "GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}"   || true
             [ -n "${ANTHROPIC_API_KEY}" ]      && echo "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"           || true
-            [ -n "${OPENAI_API_KEY}" ]         && echo "OPENAI_API_KEY=${OPENAI_API_KEY}"                 || true
             [ -n "${VOYAGE_API_KEY}" ]         && echo "VOYAGE_API_KEY=${VOYAGE_API_KEY}"                 || true
           } | ssh "$DEPLOY_USER@$DEPLOY_HOST" \
               "cat > ~/tradesocio/virtualAssistant/.env && chmod 600 ~/tradesocio/virtualAssistant/.env"
