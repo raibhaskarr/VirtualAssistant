@@ -1,25 +1,27 @@
+import path from "path";
 import cors from "cors";
 import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
 import pinoHttp from "pino-http";
 import { ZodError } from "zod";
+import { env } from "./config/env";
 import { logger } from "./config/logger";
+import { authRouter } from "./modules/auth/auth.routes";
 import { entriesRouter } from "./modules/entries/entries.routes";
 import { healthRouter } from "./modules/health/health.routes";
 
 export function createApp(): express.Express {
   const app = express();
 
-  app.use(helmet());
+  app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cors());
   app.use(express.json({ limit: "200kb" }));
   app.use(pinoHttp({ logger }));
 
   app.use("/api", healthRouter);
+  app.use("/api", authRouter);
   app.use("/api", entriesRouter);
 
-  // Central error normalization. Zod errors → 400 with a structured issues list; HTTP-coded
-  // service errors (statusCode attached) → that code; anything else → 500 with an opaque message.
   const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     if (err instanceof ZodError) {
       return res.status(400).json({
@@ -34,6 +36,15 @@ export function createApp(): express.Express {
     res.status(status).json({ error: status < 500 ? (err as Error).message : "internal server error" });
   };
   app.use(errorHandler);
+
+  // Serve built frontend in production. Must come after API routes + error handler.
+  if (env.NODE_ENV === "production") {
+    const frontendDist = path.join(__dirname, "../../frontend/dist");
+    app.use(express.static(frontendDist));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(frontendDist, "index.html"));
+    });
+  }
 
   return app;
 }

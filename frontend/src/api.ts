@@ -1,0 +1,93 @@
+const BASE = "/api";
+
+export interface User {
+  id: string;
+  email: string;
+  name: string | null;
+  role: "ADMIN" | "MEMBER";
+}
+
+export interface Entry {
+  id: string;
+  userId: string;
+  title: string | null;
+  text: string;
+  source: "WEB" | "MCP" | "API" | "CLI";
+  tags: string[];
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SearchHit {
+  score: number;
+  entry: Entry;
+  chunk: { id: string; text: string; chunkIndex: number };
+}
+
+export function getToken(): string | null {
+  return localStorage.getItem("va_token");
+}
+
+export function setToken(token: string): void {
+  localStorage.setItem("va_token", token);
+}
+
+export function clearToken(): void {
+  localStorage.removeItem("va_token");
+  localStorage.removeItem("va_user");
+}
+
+export function getStoredUser(): User | null {
+  const raw = localStorage.getItem("va_user");
+  return raw ? (JSON.parse(raw) as User) : null;
+}
+
+export function storeUser(user: User): void {
+  localStorage.setItem("va_user", JSON.stringify(user));
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const token = getToken();
+  const res = await fetch(`${BASE}${path}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options?.headers ?? {}),
+    },
+  });
+  if (res.status === 401) {
+    clearToken();
+    window.location.href = "/login";
+    throw new Error("Unauthorized");
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({})) as { error?: string };
+    throw new Error(body.error ?? `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  login: (email: string, password: string) =>
+    request<{ token: string; user: User }>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+
+  captureEntry: (data: { text: string; title?: string; source: Entry["source"]; tags?: string[] }) =>
+    request<{ entry: Entry }>("/entries", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
+  search: (q: string, topK?: number) =>
+    request<{ query: string; hits: SearchHit[] }>(
+      `/search?q=${encodeURIComponent(q)}${topK ? `&topK=${topK}` : ""}`
+    ),
+
+  getEntry: (id: string) => request<{ entry: Entry }>(`/entries/${id}`),
+
+  listRecent: (limit = 20) => request<{ entries: Entry[] }>(`/entries?limit=${limit}`),
+};

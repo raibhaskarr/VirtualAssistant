@@ -4,26 +4,27 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { z } from "zod";
 import { EntrySource } from "@prisma/client";
 import { logger } from "../../config/logger";
+import { env } from "../../config/env";
+import { getUserByEmail } from "../auth/auth.service";
 import { ensureVectorSchema } from "../entries/ai.service";
 import { getEntry, listRecent, search, type SearchHit } from "../entries/entries.service";
 
 /**
- * Stdio MCP server exposing virtualAssistant's capture/search surface as tools a Claude Code
- * session on the same laptop can call: `search_memory`, `get_entry`, `list_recent`.
+ * Stdio MCP server. Requires MCP_USER_EMAIL in .env to identify which user's
+ * entries to scope reads to. Set it to your own email before running:
  *
- * Registration pattern (claude ~/.claude.json or a per-project .mcp.json):
+ *   MCP_USER_EMAIL=you@tradesocio.com npm run mcp
+ *
+ * Registration pattern (.mcp.json in repo root):
  *   {
  *     "mcpServers": {
  *       "virtualAssistant": {
  *         "command": "npx",
  *         "args": ["tsx", "src/modules/mcp/mcp.ts"],
- *         "cwd": "/home/bhaskar/tradesocio/virtualAssistant/backend"
+ *         "cwd": "/path/to/virtualAssistant/backend"
  *       }
  *     }
  *   }
- *
- * Writes (capture) are deliberately NOT exposed as an MCP tool in Sprint 4 — captures should flow
- * through the HTTP API where they're audit-logged + rate-limitable at the normal web boundary.
  */
 
 const SearchMemoryArgs = z.object({
@@ -45,17 +46,13 @@ const TOOLS = [
   {
     name: "search_memory",
     description:
-      "Semantic search over captured entries. Returns ranked chunks with their source entries and provenance (score, chunk index, source surface, tags).",
+      "Semantic search over your captured entries. Returns ranked chunks with their source entries and provenance (score, chunk index, source surface, tags).",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", description: "Natural-language search query." },
         topK: { type: "number", description: "Max results, default 10, cap 50." },
-        source: {
-          type: "string",
-          enum: Object.values(EntrySource),
-          description: "Restrict to entries captured from this surface.",
-        },
+        source: { type: "string", enum: Object.values(EntrySource), description: "Restrict to entries from this surface." },
         tag: { type: "string", description: "Restrict to entries carrying this tag." },
       },
       required: ["query"],
@@ -72,7 +69,7 @@ const TOOLS = [
   },
   {
     name: "list_recent",
-    description: "List the most recently captured entries, newest first.",
+    description: "List your most recently captured entries, newest first.",
     inputSchema: {
       type: "object",
       properties: { limit: { type: "number", description: "Max results, default 20, cap 100." } },
@@ -94,7 +91,19 @@ function truncate(s: string, max: number): string {
 }
 
 async function main(): Promise<void> {
-  // Same dev-convenience as the HTTP server: idempotently create the vector schema.
+  if (!env.MCP_USER_EMAIL) {
+    logger.error("MCP_USER_EMAIL not set — set it in .env to identify your user account");
+    process.exit(1);
+  }
+
+  const mcpUser = await getUserByEmail(env.MCP_USER_EMAIL);
+  if (!mcpUser) {
+    logger.error({ email: env.MCP_USER_EMAIL }, "MCP_USER_EMAIL does not match any user — create the user first");
+    process.exit(1);
+  }
+
+  logger.info({ userId: mcpUser.id, email: mcpUser.email }, "mcp: running as user");
+
   await ensureVectorSchema().catch((err) => {
     logger.error({ err }, "mcp: vector schema ensure failed; search_memory will fail");
   });
@@ -112,7 +121,7 @@ async function main(): Promise<void> {
       switch (name) {
         case "search_memory": {
           const parsed = SearchMemoryArgs.parse(args ?? {});
-          const hits = await search(parsed);
+          const hits = await search({ ...parsed, userId: mcpUser.id });
           const text = hits.length === 0
             ? `No matching entries for "${parsed.query}".`
             : [`${hits.length} hit(s) for "${parsed.query}":`, ...hits.map(formatHit)].join("\n\n");
@@ -120,7 +129,7 @@ async function main(): Promise<void> {
         }
         case "get_entry": {
           const parsed = GetEntryArgs.parse(args ?? {});
-          const entry = await getEntry(parsed.id);
+          const entry = await getEntry(parsed.id, mcpUser.id);
           if (!entry) return { content: [{ type: "text", text: `No entry with id ${parsed.id}.` }] };
           const header = `Entry ${entry.id}${entry.title ? ` — ${entry.title}` : ""}`;
           const body = [
@@ -133,7 +142,7 @@ async function main(): Promise<void> {
         }
         case "list_recent": {
           const parsed = ListRecentArgs.parse(args ?? {});
-          const entries = await listRecent(parsed.limit ?? 20);
+          const entries = await listRecent(parsed.limit ?? 20, mcpUser.id);
           const text = entries.length === 0
             ? "No entries captured yet."
             : entries
@@ -155,9 +164,6 @@ async function main(): Promise<void> {
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
-
-  // Important: when running under Claude Code / Claude Desktop the server exits when the client
-  // disconnects. Nothing to do here — the SDK's event loop keeps the process alive via stdio.
 }
 
 main().catch((err) => {

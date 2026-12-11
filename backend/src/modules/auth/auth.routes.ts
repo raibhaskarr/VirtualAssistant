@@ -1,0 +1,44 @@
+import { Router, type Request, type Response, type NextFunction } from "express";
+import { z } from "zod";
+import { env } from "../../config/env";
+import { createUser, signToken, verifyCredentials } from "./auth.service";
+
+export const authRouter = Router();
+
+const CreateUserSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(8, "Password must be at least 8 characters"),
+  name: z.string().max(100).optional(),
+  role: z.enum(["ADMIN", "MEMBER"]).optional(),
+});
+
+const LoginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+});
+
+authRouter.post("/admin/users", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const adminToken = req.headers["x-admin-token"];
+    if (adminToken !== env.ADMIN_TOKEN) {
+      return res.status(401).json({ error: "Invalid admin token." });
+    }
+    const body = CreateUserSchema.parse(req.body);
+    const user = await createUser(body);
+    res.status(201).json({ user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post("/auth/login", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { email, password } = LoginSchema.parse(req.body);
+    const user = await verifyCredentials(email, password);
+    if (!user) return res.status(401).json({ error: "Invalid email or password." });
+    const token = signToken({ id: user.id, email: user.email, role: user.role });
+    res.json({ token, user: { id: user.id, email: user.email, name: user.name, role: user.role } });
+  } catch (err) {
+    next(err);
+  }
+});

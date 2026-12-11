@@ -91,6 +91,9 @@ log "prisma migrate deploy"
 log "build backend"
 ( cd "$VA_DIR/backend" && npm run build )
 
+log "build frontend"
+( cd "$VA_DIR/frontend" && npm run build )
+
 # --- 4. Restart the user-systemd service. ---
 log "restarting virtualassistant.service"
 # Reload in case the unit file itself changed in this deploy.
