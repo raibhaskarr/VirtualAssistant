@@ -61,8 +61,17 @@ git -C "$VA_DIR" clean -fd -e '.env' -e 'pgdata/'
 
 # --- 3. Install, generate, migrate, build. ---
 
-# Load .env so DATABASE_URL is available to Prisma CLI (systemd loads it at runtime,
-# but this script runs outside of systemd during the deploy).
+# Install ALL deps (including devDependencies) BEFORE loading .env.
+# Loading .env sets NODE_ENV=production which makes `npm ci` skip devDeps,
+# causing `tsc` to be missing at build time.
+log "installing deps"
+(
+  cd "$VA_DIR"
+  npm ci --no-audit --no-fund
+)
+
+# Load .env AFTER npm ci so DATABASE_URL is available to Prisma CLI.
+# (systemd loads it at runtime automatically; this script runs outside systemd.)
 if [[ -f "$VA_DIR/.env" ]]; then
   set -a
   # shellcheck source=/dev/null
@@ -72,12 +81,6 @@ if [[ -f "$VA_DIR/.env" ]]; then
 else
   log "WARNING: $VA_DIR/.env not found — prisma migrate may fail"
 fi
-
-log "installing deps"
-(
-  cd "$VA_DIR"
-  npm ci --no-audit --no-fund
-)
 
 log "prisma generate"
 ( cd "$VA_DIR/backend" && npx prisma generate )
