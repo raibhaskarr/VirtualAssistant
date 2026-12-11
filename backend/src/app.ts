@@ -9,14 +9,19 @@ import { logger } from "./config/logger";
 import { authRouter } from "./modules/auth/auth.routes";
 import { entriesRouter } from "./modules/entries/entries.routes";
 import { healthRouter } from "./modules/health/health.routes";
+import { githubWebhookRouter } from "./modules/webhooks/github.routes";
 
 export function createApp(): express.Express {
   const app = express();
 
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cors());
-  app.use(express.json({ limit: "200kb" }));
   app.use(pinoHttp({ logger }));
+
+  // Webhook router uses express.raw() internally — must mount before express.json().
+  app.use("/api", githubWebhookRouter);
+
+  app.use(express.json({ limit: "200kb" }));
 
   app.use("/api", healthRouter);
   app.use("/api", authRouter);
