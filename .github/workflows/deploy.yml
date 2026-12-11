@@ -21,8 +21,9 @@ jobs:
 
       - name: "Clone sibling AIPlatformNode (file: deps need it)"
         run: |
-          # Use HTTPS + default GITHUB_TOKEN auth so public repo clones without secrets.
-          git clone --depth 1 https://github.com/raibhaskarr/AIPlatformNode.git ../AIPlatformNode
+          # GITHUB_WORKSPACE = .../work/VirtualAssistant/VirtualAssistant
+          # file: paths in backend/package.json go 3 levels up → .../work/AIPlatformNode
+          git clone --depth 1 https://github.com/raibhaskarr/AIPlatformNode.git ../../AIPlatformNode
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -30,7 +31,7 @@ jobs:
           node-version: '22'
 
       - name: Build AIPlatformNode
-        working-directory: ../AIPlatformNode
+        working-directory: ../../AIPlatformNode
         run: |
           npm install --no-audit --no-fund
           npm run build
