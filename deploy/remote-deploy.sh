@@ -60,6 +60,19 @@ git -C "$VA_DIR" reset --hard "$TARGET_SHA"
 git -C "$VA_DIR" clean -fd -e '.env' -e 'pgdata/'
 
 # --- 3. Install, generate, migrate, build. ---
+
+# Load .env so DATABASE_URL is available to Prisma CLI (systemd loads it at runtime,
+# but this script runs outside of systemd during the deploy).
+if [[ -f "$VA_DIR/.env" ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  . "$VA_DIR/.env"
+  set +a
+  log "loaded $VA_DIR/.env"
+else
+  log "WARNING: $VA_DIR/.env not found — prisma migrate may fail"
+fi
+
 log "installing deps"
 (
   cd "$VA_DIR"
