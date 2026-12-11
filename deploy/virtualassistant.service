@@ -1,0 +1,26 @@
+[Unit]
+Description=virtualAssistant backend (dev)
+# Delay until the user session is fully initialized. network-online.target isn't available at the
+# user level on all distros; sockets.target is a safe proxy for "we can accept HTTP".
+After=sockets.target
+
+[Service]
+Type=simple
+# Loaded from the deploy's gitignored .env. systemd's EnvironmentFile parses `KEY=value` lines; it
+# does not run shell expansion, so no `$` substitutions. Comments and blank lines are fine.
+EnvironmentFile=%h/virtualAssistant/.env
+WorkingDirectory=%h/virtualAssistant/backend
+ExecStart=/usr/bin/env node dist/server.js
+# Restart on crash; back off between restarts so a config error doesn't thrash the box.
+Restart=on-failure
+RestartSec=5s
+# Cap restarts so a persistent crash eventually gives up and surfaces in `systemctl --user status`.
+StartLimitBurst=5
+StartLimitIntervalSec=120
+# Log to journal with our service name prefix so `journalctl --user -u virtualassistant` is useful.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=virtualassistant
+
+[Install]
+WantedBy=default.target

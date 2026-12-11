@@ -1,0 +1,90 @@
+name: Deploy to dev Azure box
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Gate for every PR + push: typecheck + tests against a clean sibling checkout of AIPlatformNode.
+  # Must pass before the deploy job is allowed to touch the server.
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout virtualAssistant
+        uses: actions/checkout@v4
+
+      - name: Clone sibling AIPlatformNode (file: deps need it)
+        run: |
+          # Use HTTPS + default GITHUB_TOKEN auth so public repo clones without secrets.
+          git clone --depth 1 https://github.com/raibhaskarr/AIPlatformNode.git ../AIPlatformNode
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build AIPlatformNode
+        working-directory: ../AIPlatformNode
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Install virtualAssistant (workspace)
+        run: npm install --no-audit --no-fund
+
+      - name: Generate Prisma client
+        working-directory: backend
+        run: npx prisma generate
+
+      - name: Typecheck
+        working-directory: backend
+        run: npm run typecheck
+
+      - name: Test
+        working-directory: backend
+        run: npm test
+
+      - name: Build
+        working-directory: backend
+        run: npm run build
+
+  # Deploy only on push to develop (i.e. after a PR merge). Never runs on PR events.
+  # The remote host does its own `git pull` of both repos + build + migrate + user-systemd restart;
+  # this job's responsibility is just to invoke it via SSH.
+  deploy:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
+    steps:
+      - name: Checkout (needed for remote-deploy.sh)
+        uses: actions/checkout@v4
+
+      - name: Set up SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
+
+      - name: Add host to known_hosts
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+      - name: Run remote deploy
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_GIT_REF: ${{ github.sha }}
+        run: |
+          ssh -o StrictHostKeyChecking=accept-new "$DEPLOY_USER@$DEPLOY_HOST" \
+            "bash -s -- $DEPLOY_GIT_REF" < deploy/remote-deploy.sh
