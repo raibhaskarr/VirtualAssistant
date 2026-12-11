@@ -56,8 +56,7 @@ jobs:
         run: npm run build
 
   # Deploy only on push to develop (i.e. after a PR merge). Never runs on PR events.
-  # The remote host does its own `git pull` of both repos + build + migrate + user-systemd restart;
-  # this job's responsibility is just to invoke it via SSH.
+  # Writes .env from GitHub secrets (single source of truth), then invokes remote-deploy.sh via SSH.
   deploy:
     needs: verify
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
@@ -81,11 +80,40 @@ jobs:
           mkdir -p ~/.ssh
           ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
 
+      - name: Write .env to server
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          MCP_USER_EMAIL: ${{ secrets.MCP_USER_EMAIL }}
+          GITHUB_WEBHOOK_SECRET: ${{ secrets.GITHUB_WEBHOOK_SECRET }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+        run: |
+          # Build .env on the runner (secrets are available here) and pipe it to the server.
+          # Optional vars are only written when non-empty so the app falls back to its defaults.
+          {
+            echo "NODE_ENV=production"
+            echo "PORT=3030"
+            echo "DATABASE_URL=${DATABASE_URL}"
+            echo "JWT_SECRET=${JWT_SECRET}"
+            echo "ADMIN_TOKEN=${ADMIN_TOKEN}"
+            [ -n "${MCP_USER_EMAIL}" ]         && echo "MCP_USER_EMAIL=${MCP_USER_EMAIL}"                 || true
+            [ -n "${GITHUB_WEBHOOK_SECRET}" ]  && echo "GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}"   || true
+            [ -n "${ANTHROPIC_API_KEY}" ]      && echo "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"           || true
+            [ -n "${OPENAI_API_KEY}" ]         && echo "OPENAI_API_KEY=${OPENAI_API_KEY}"                 || true
+            [ -n "${VOYAGE_API_KEY}" ]         && echo "VOYAGE_API_KEY=${VOYAGE_API_KEY}"                 || true
+          } | ssh "$DEPLOY_USER@$DEPLOY_HOST" \
+              "cat > ~/tradesocio/virtualAssistant/.env && chmod 600 ~/tradesocio/virtualAssistant/.env"
+
       - name: Run remote deploy
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_GIT_REF: ${{ github.sha }}
         run: |
-          ssh -o StrictHostKeyChecking=accept-new "$DEPLOY_USER@$DEPLOY_HOST" \
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" \
             "bash -s -- $DEPLOY_GIT_REF" < deploy/remote-deploy.sh
