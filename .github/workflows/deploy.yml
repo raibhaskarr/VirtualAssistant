@@ -19,7 +19,7 @@ jobs:
       - name: Checkout virtualAssistant
         uses: actions/checkout@v4
 
-      - name: Clone sibling AIPlatformNode (file: deps need it)
+      - name: "Clone sibling AIPlatformNode (file: deps need it)"
         run: |
           # Use HTTPS + default GITHUB_TOKEN auth so public repo clones without secrets.
           git clone --depth 1 https://github.com/raibhaskarr/AIPlatformNode.git ../AIPlatformNode
