@@ -199,18 +199,76 @@ function extractText(msg: GhMessage): string {
   return msg.body.contentType === "html" ? stripHtml(msg.body.content) : msg.body.content.trim();
 }
 
+const NOISE_EXACT = new Set([
+  // English
+  "call", "ready", "waiting", "done", "hi", "hey", "hello", "morning", "gm",
+  "ok", "okay", "sure", "noted", "ack", "yep", "yup", "nope", "yeah", "nah",
+  "yes", "no", "brb", "afk", "back", "omw", "otw", "lgtm", "approved",
+  "thanks", "thank you", "np", "no problem", "got it", "understood",
+  "on call", "in a call", "on a call", "on leave", "wfh", "ooo",
+  // Hindi / Hinglish common noise
+  "hai", "hain", "nahin", "nahi", "kya", "haan", "ha", "ho gaya",
+  "thik hai", "theek hai", "chalao", "chala", "dekho", "bhai", "yaar",
+]);
+
+const NOISE_PATTERNS_EXTENDED = [
+  /^(good\s+)?(morning|evening|night)[.!]?$/i,
+  /^(call|calls?)[.!?]+$/i,
+  /^(ready|waiting|done|finished|complete)[.!?]?$/i,
+  /^(\d+\s*(min(utes?)?|mts?|hr(s|ours?)?|sec(onds?)?|pm|am))[.!?]?$/i,
+  /^(ok|okay|sure|noted|got it|understood|ack)[.!]?$/i,
+  /^(yes|no|yeah|nope|yep|nah|yup|haan|nahi)[.!?]?$/i,
+  /^(hi|hey|hello|howdy)[.!?]?(\s+\w+)?[.!?]?$/i,
+  /^(brb|afk|back|omw|otw)[.!]?$/i,
+  /^add\s+(me|me to (the\s+)?call)[.!?]?$/i,
+  /^(i.?m|i am|will be)\s+(on\s+)?(leave|wfh|working from home|out of office|ooo|a call)[.!?]?$/i,
+  /^(leaving|leaving early|heading out|heading home|signing off|logging off)[.!?]?$/i,
+  /^(on leave|taking leave|i have leave|half day)[.!?]?$/i,
+  /^(so gaya|so raha|nikal|nikal raha|aata hun|aata hoon)[.!?]?$/i,
+  /^[\p{Emoji}\s]+$/u,
+  /^(👍|✅|🙏|❌|⚠️|🔥|💯|👌|🤝)+$/,
+  /^[?!.]+$/,
+];
+
 function isNoise(msg: GhMessage): boolean {
   if (msg.deletedDateTime) return true;
-  if (msg.messageType !== "message") return true;                // system events
-  if (msg.from?.application) return true;                        // bot/app sender
-  const text = extractText(msg);
+  if (msg.messageType !== "message") return true;
+  if (msg.from?.application) return true;
+  const text = extractText(msg).trim();
   if (!text) return true;
   if (text.length < 3) return true;
-  // emoji-only
-  if (/^[\p{Emoji}\s]+$/u.test(text)) return true;
-  // pure acknowledgement
-  if (/^(ok|okay|thanks|thank you|noted|got it|sure|lgtm|approved|👍|✅|🙏)+[.!]?$/i.test(text)) return true;
+  if (NOISE_EXACT.has(text.toLowerCase())) return true;
+  if (NOISE_PATTERNS_EXTENDED.some((p) => p.test(text))) return true;
   return false;
+}
+
+// Time-window grouping for chats (DMs have no thread structure)
+function groupByTimeWindow(messages: GhMessage[], windowHours = 3): Thread[] {
+  const substantive = messages.filter((m) => !isNoise(m));
+  if (substantive.length === 0) return [];
+
+  const sorted = [...substantive].sort(
+    (a, b) => new Date(a.createdDateTime).getTime() - new Date(b.createdDateTime).getTime()
+  );
+
+  const conversations: GhMessage[][] = [];
+  let current: GhMessage[] = [sorted[0]];
+
+  for (let i = 1; i < sorted.length; i++) {
+    const gap = new Date(sorted[i].createdDateTime).getTime() - new Date(sorted[i - 1].createdDateTime).getTime();
+    if (gap > windowHours * 60 * 60 * 1000) {
+      conversations.push(current);
+      current = [];
+    }
+    current.push(sorted[i]);
+  }
+  conversations.push(current);
+
+  return conversations.map((msgs) => ({
+    rootId: msgs[0].id,
+    root: msgs[0],
+    replies: msgs.slice(1),
+  }));
 }
 
 // Personal content heuristics — only applied to 1:1 chats
@@ -475,7 +533,8 @@ async function ingestChats(userId: string, knownIds: Set<string>): Promise<numbe
       continue;
     }
 
-    const threads = collapseThreads(messages);
+    // Chats are flat (no reply threading) — group by time window instead
+    const threads = groupByTimeWindow(messages);
     let ingested = 0;
 
     for (const thread of threads) {
