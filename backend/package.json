@@ -16,7 +16,8 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
-    "mcp": "tsx src/modules/mcp/mcp.ts"
+    "mcp": "tsx src/modules/mcp/mcp.ts",
+    "ingest:git-history": "tsx scripts/ingest-git-history.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.4",
