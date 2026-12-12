@@ -73,7 +73,6 @@ async function pollForToken(deviceCode: string, intervalSec: number): Promise<To
       body: new URLSearchParams({
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
         client_id: clientId!,
-        client_secret: clientSecret!,
         device_code: deviceCode,
       }).toString(),
     });
