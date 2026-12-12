@@ -28,6 +28,7 @@ model User {
   createdAt    DateTime   @default(now())
   entries      Entry[]
   auditLogs    AuditLog[]
+  agentTasks   AgentTask[]
 }
 
 model Entry {
@@ -45,6 +46,54 @@ model Entry {
   @@index([userId, createdAt])
   @@index([source, createdAt])
   @@index([createdAt])
+}
+
+enum AgentTaskStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+}
+
+enum AgentRunStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+model AgentTask {
+  id            String          @id @default(uuid()) @db.Uuid
+  userId        String          @db.Uuid
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title         String
+  description   String
+  repoPath      String
+  sourceEntryId String?         @db.Uuid
+  status        AgentTaskStatus @default(PENDING)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  runs          AgentRun[]
+
+  @@index([userId, createdAt])
+}
+
+model AgentRun {
+  id           String         @id @default(uuid()) @db.Uuid
+  taskId       String         @db.Uuid
+  task         AgentTask      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  agent        String
+  status       AgentRunStatus @default(PENDING)
+  exitCode     Int?
+  stdout       String         @default("")
+  stderr       String         @default("")
+  durationMs   Int?
+  changedFiles Json           @default("[]")
+  error        String?
+  createdAt    DateTime       @default(now())
+  completedAt  DateTime?
+
+  @@index([taskId])
 }
 
 model AuditLog {

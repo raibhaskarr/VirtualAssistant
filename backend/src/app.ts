@@ -6,6 +6,7 @@ import pinoHttp from "pino-http";
 import { ZodError } from "zod";
 import { env } from "./config/env";
 import { logger } from "./config/logger";
+import { agentRouter } from "./modules/agent/agent.routes";
 import { authRouter } from "./modules/auth/auth.routes";
 import { entriesRouter } from "./modules/entries/entries.routes";
 import { healthRouter } from "./modules/health/health.routes";
@@ -26,6 +27,7 @@ export function createApp(): express.Express {
   app.use("/api", healthRouter);
   app.use("/api", authRouter);
   app.use("/api", entriesRouter);
+  app.use("/api", agentRouter);
 
   const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     if (err instanceof ZodError) {

@@ -69,6 +69,38 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export type AgentName = "claude-code" | "codex" | "gemini-cli";
+export type AgentTaskStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED";
+export type AgentRunStatus = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED";
+
+export interface AgentRun {
+  id: string;
+  taskId: string;
+  agent: AgentName;
+  status: AgentRunStatus;
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  durationMs: number | null;
+  changedFiles: { path: string; status: string; oldPath?: string }[];
+  error: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface AgentTask {
+  id: string;
+  userId: string;
+  title: string;
+  description: string;
+  repoPath: string;
+  sourceEntryId: string | null;
+  status: AgentTaskStatus;
+  createdAt: string;
+  updatedAt: string;
+  runs: AgentRun[];
+}
+
 export const api = {
   login: (email: string, password: string) =>
     request<{ token: string; user: User }>("/auth/login", {
@@ -90,4 +122,11 @@ export const api = {
   getEntry: (id: string) => request<{ entry: Entry }>(`/entries/${id}`),
 
   listRecent: (limit = 20) => request<{ entries: Entry[] }>(`/entries?limit=${limit}`),
+
+  createAgentTask: (data: { title: string; description: string; repoPath: string; agents: AgentName[]; sourceEntryId?: string }) =>
+    request<{ task: AgentTask }>("/agent/tasks", { method: "POST", body: JSON.stringify(data) }),
+
+  listAgentTasks: () => request<{ tasks: AgentTask[] }>("/agent/tasks"),
+
+  getAgentTask: (id: string) => request<{ task: AgentTask }>(`/agent/tasks/${id}`),
 };

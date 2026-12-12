@@ -3,6 +3,7 @@ import { getToken } from "./api";
 import LoginPage from "./pages/LoginPage";
 import CapturePage from "./pages/CapturePage";
 import SearchPage from "./pages/SearchPage";
+import TasksPage from "./pages/TasksPage";
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   return getToken() ? <>{children}</> : <Navigate to="/login" replace />;
@@ -26,6 +27,14 @@ export default function App() {
           element={
             <RequireAuth>
               <SearchPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/tasks"
+          element={
+            <RequireAuth>
+              <TasksPage />
             </RequireAuth>
           }
         />
