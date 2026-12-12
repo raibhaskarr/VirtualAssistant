@@ -14,6 +14,7 @@
  *   --skip-channel <name>   Blocklist: skip this channel by name (repeatable)
  *   --min-length <n>        Minimum combined thread length in chars (default: 80)
  *   --delay <ms>            ms between Graph API calls (default: 400)
+ *   --ai-filter             Enable Claude Haiku classification for borderline threads (opt-in)
  *
  * Required env:
  *   DATABASE_URL, MCP_USER_EMAIL
@@ -26,6 +27,7 @@
 import { PrismaClient } from "@prisma/client";
 import { captureEntry } from "../src/modules/entries/entries.service";
 import { scanCredentials, pushCredentialsToKeyVault } from "./lib/credential-scanner";
+import { classify } from "./lib/ai-classifier";
 
 const prisma = new PrismaClient({ log: ["error"] });
 
@@ -53,6 +55,7 @@ const onlyChannels = new Set(flagValues("--only-channel").map((s) => s.toLowerCa
 const skipChannelNames = new Set(flagValues("--skip-channel").map((s) => s.toLowerCase()));
 const minLength = Number(flagValue("--min-length", "80"));
 const delayMs = Number(flagValue("--delay", "400"));
+const aiFilter = argv.includes("--ai-filter");
 const sinceDate = new Date(flagValue("--since") ?? Date.now() - 90 * 24 * 60 * 60 * 1000);
 
 // ── Env ───────────────────────────────────────────────────────────────────────
@@ -334,6 +337,19 @@ async function ingestThread(
   const { text, date } = formatThread(thread, context);
   if (text.length < minLength) return false;
 
+  // Layer 4 — AI filter (opt-in)
+  if (aiFilter) {
+    try {
+      const { decision, reason } = await classify(text, "teams");
+      if (decision === "SKIP") {
+        if (dryRun) console.log(`  [skip:ai] ${reason}`);
+        return false;
+      }
+    } catch (err) {
+      console.warn(`  AI classify failed: ${(err as Error).message} — keeping thread`);
+    }
+  }
+
   const sanitized = await sanitizeText(text, context);
 
   const title = (() => {
@@ -505,6 +521,7 @@ async function main() {
   console.log(`Since: ${sinceDate.toISOString().slice(0, 10)}`);
   console.log(`Dry run: ${dryRun}`);
   console.log(`Skip DMs: ${skipDms} | Skip channels: ${skipChannels}`);
+  console.log(`AI filter: ${aiFilter}`);
   if (KV_URL) console.log(`Key Vault: ${KV_URL}`);
 
   // Verify token works
