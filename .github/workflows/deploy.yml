@@ -59,7 +59,7 @@ jobs:
   # Writes .env from GitHub secrets (single source of truth), then invokes remote-deploy.sh via SSH.
   deploy:
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     concurrency:
       group: deploy-dev
