@@ -35,6 +35,8 @@ const SCOPES = [
   "https://graph.microsoft.com/ChannelMessage.Read.All",
   "https://graph.microsoft.com/Team.ReadBasic.All",
   "https://graph.microsoft.com/User.Read",
+  "https://graph.microsoft.com/Mail.Read",
+  "https://graph.microsoft.com/MailboxSettings.Read",
   "offline_access",
 ].join(" ");
 
