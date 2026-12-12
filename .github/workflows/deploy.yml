@@ -92,6 +92,11 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
           GH_INGEST_TOKEN: ${{ secrets.GH_INGEST_TOKEN }}
+          MS_TENANT_ID: ${{ secrets.MS_TENANT_ID }}
+          MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
+          MS_CLIENT_SECRET: ${{ secrets.MS_CLIENT_SECRET }}
+          MS_REFRESH_TOKEN: ${{ secrets.MS_REFRESH_TOKEN }}
+          AZURE_KEYVAULT_URL: ${{ secrets.AZURE_KEYVAULT_URL }}
         run: |
           # Build .env on the runner (secrets are available here) and pipe it to the server.
           # Optional vars are only written when non-empty so the app falls back to its defaults.
@@ -106,6 +111,11 @@ jobs:
             [ -n "${ANTHROPIC_API_KEY}" ]      && echo "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"           || true
             [ -n "${VOYAGE_API_KEY}" ]         && echo "VOYAGE_API_KEY=${VOYAGE_API_KEY}"                 || true
             [ -n "${GH_INGEST_TOKEN}" ]        && echo "GITHUB_TOKEN=${GH_INGEST_TOKEN}"                  || true
+            [ -n "${MS_TENANT_ID}" ]           && echo "MS_TENANT_ID=${MS_TENANT_ID}"                     || true
+            [ -n "${MS_CLIENT_ID}" ]           && echo "MS_CLIENT_ID=${MS_CLIENT_ID}"                     || true
+            [ -n "${MS_CLIENT_SECRET}" ]       && echo "MS_CLIENT_SECRET=${MS_CLIENT_SECRET}"             || true
+            [ -n "${MS_REFRESH_TOKEN}" ]       && echo "MS_REFRESH_TOKEN=${MS_REFRESH_TOKEN}"             || true
+            [ -n "${AZURE_KEYVAULT_URL}" ]     && echo "AZURE_KEYVAULT_URL=${AZURE_KEYVAULT_URL}"         || true
           } | ssh "$DEPLOY_USER@$DEPLOY_HOST" \
               "cat > ~/tradesocio/virtualAssistant/.env && chmod 600 ~/tradesocio/virtualAssistant/.env"
 

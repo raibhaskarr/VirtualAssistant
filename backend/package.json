@@ -17,7 +17,9 @@
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
     "mcp": "tsx src/modules/mcp/mcp.ts",
-    "ingest:git-history": "node --env-file=../.env --import tsx scripts/ingest-git-history.ts"
+    "ingest:git-history": "node --env-file=../.env --import tsx scripts/ingest-git-history.ts",
+    "teams:auth": "node --env-file=../.env --import tsx scripts/teams-auth.ts",
+    "ingest:teams": "node --env-file=../.env --import tsx scripts/ingest-teams.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.4",
