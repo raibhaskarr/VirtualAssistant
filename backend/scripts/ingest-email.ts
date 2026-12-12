@@ -74,7 +74,6 @@ async function getAccessToken(): Promise<string> {
     body: new URLSearchParams({
       grant_type: "refresh_token",
       client_id: CLIENT_ID,
-      client_secret: CLIENT_SECRET,
       refresh_token: currentRefreshToken,
       scope: "https://graph.microsoft.com/.default offline_access",
     }).toString(),
