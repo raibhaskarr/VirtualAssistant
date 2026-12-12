@@ -139,9 +139,9 @@ function buildEntry(
 }
 
 githubWebhookRouter.post("/webhooks/github", async (req: Request, res: Response) => {
-  const secret = env.GITHUB_WEBHOOK_SECRET;
+  const secret = env.WEBHOOK_SECRET;
   if (!secret) {
-    return res.status(503).json({ error: "GitHub webhook not configured — set GITHUB_WEBHOOK_SECRET." });
+    return res.status(503).json({ error: "GitHub webhook not configured — set WEBHOOK_SECRET." });
   }
 
   const sig = req.headers["x-hub-signature-256"];

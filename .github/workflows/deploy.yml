@@ -88,7 +88,7 @@ jobs:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
           MCP_USER_EMAIL: ${{ secrets.MCP_USER_EMAIL }}
-          GITHUB_WEBHOOK_SECRET: ${{ secrets.GITHUB_WEBHOOK_SECRET }}
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
         run: |
@@ -101,7 +101,7 @@ jobs:
             echo "JWT_SECRET=${JWT_SECRET}"
             echo "ADMIN_TOKEN=${ADMIN_TOKEN}"
             [ -n "${MCP_USER_EMAIL}" ]         && echo "MCP_USER_EMAIL=${MCP_USER_EMAIL}"                 || true
-            [ -n "${GITHUB_WEBHOOK_SECRET}" ]  && echo "GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}"   || true
+            [ -n "${WEBHOOK_SECRET}" ]         && echo "WEBHOOK_SECRET=${WEBHOOK_SECRET}"               || true
             [ -n "${ANTHROPIC_API_KEY}" ]      && echo "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}"           || true
             [ -n "${VOYAGE_API_KEY}" ]         && echo "VOYAGE_API_KEY=${VOYAGE_API_KEY}"                 || true
           } | ssh "$DEPLOY_USER@$DEPLOY_HOST" \
