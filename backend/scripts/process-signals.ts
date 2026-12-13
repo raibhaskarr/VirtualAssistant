@@ -31,6 +31,7 @@ function flagValue(flag: string, def?: string) {
 }
 
 const dryRun = argv.includes("--dry-run");
+const allProcessed = argv.includes("--all-processed"); // backfill: mark every signal as processed (historical, no tickets)
 const confidenceThreshold = Number(flagValue("--confidence", "0.7"));
 const minSignals = Number(flagValue("--min-signals", "2"));
 const sinceDate = new Date(flagValue("--since") ?? Date.now() - 2 * 24 * 60 * 60 * 1000);
@@ -185,8 +186,8 @@ async function main() {
         if (entryMeta.subject)     richMeta.subject     = entryMeta.subject;
         if (entryMeta.from)        richMeta.from        = entryMeta.from;
 
-        // GitHub signals are already-shipped code — mark processed immediately (history only, no ticket needed)
-        const isGithub = entrySource === "github";
+        // GitHub signals are already-shipped code; backfill runs (--all-processed) mark everything as historical
+        const markProcessed = entrySource === "github" || allProcessed;
         await prisma.signal.create({
           data: {
             userId: user.id,
@@ -194,7 +195,7 @@ async function main() {
             topic: sig.topic,
             confidence: sig.confidence,
             urgency: sig.urgency,
-            processed: isGithub,
+            processed: markProcessed,
             metadata: richMeta as never,
           },
         });
