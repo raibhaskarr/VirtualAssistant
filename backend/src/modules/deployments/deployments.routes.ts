@@ -49,15 +49,32 @@ interface GhDeploymentStatus {
   created_at: string;
 }
 
+interface GhTag {
+  name: string;
+  commit: { sha: string };
+}
+
 export interface DeploymentRecord {
   repo: string;
   environment: string;
   ref: string;
   sha: string;
+  version: string | null;
   status: string;
   environmentUrl: string | null;
   deployedAt: string;
   deployedBy: string;
+}
+
+async function fetchTagMap(repo: string): Promise<Map<string, string>> {
+  try {
+    const tags = await ghGet<GhTag[]>(`/repos/${repo}/tags?per_page=50`);
+    const map = new Map<string, string>();
+    for (const t of tags) map.set(t.commit.sha, t.name);
+    return map;
+  } catch {
+    return new Map();
+  }
 }
 
 async function latestPerEnv(repo: string): Promise<DeploymentRecord[]> {
@@ -74,6 +91,8 @@ async function latestPerEnv(repo: string): Promise<DeploymentRecord[]> {
   for (const d of deployments) {
     if (!seen.has(d.environment)) seen.set(d.environment, d);
   }
+
+  const tagMap = await fetchTagMap(repo);
 
   const results: DeploymentRecord[] = [];
   for (const dep of seen.values()) {
@@ -93,6 +112,7 @@ async function latestPerEnv(repo: string): Promise<DeploymentRecord[]> {
       environment: dep.environment,
       ref: dep.ref,
       sha: dep.sha.slice(0, 7),
+      version: tagMap.get(dep.sha) ?? null,
       status,
       environmentUrl: envUrl,
       deployedAt: dep.created_at,

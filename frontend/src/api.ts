@@ -136,6 +136,7 @@ export interface DeploymentRecord {
   environment: string;
   ref: string;
   sha: string;
+  version: string | null;
   status: string;
   environmentUrl: string | null;
   deployedAt: string;

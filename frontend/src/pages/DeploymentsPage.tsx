@@ -125,6 +125,7 @@ export default function DeploymentsPage() {
                       <th className="text-left px-4 py-2 font-medium">Environment</th>
                       <th className="text-left px-4 py-2 font-medium">Branch / Ref</th>
                       <th className="text-left px-4 py-2 font-medium">SHA</th>
+                      <th className="text-left px-4 py-2 font-medium">Version</th>
                       <th className="text-left px-4 py-2 font-medium">Status</th>
                       <th className="text-left px-4 py-2 font-medium">Deployed</th>
                       <th className="text-left px-4 py-2 font-medium">By</th>
@@ -142,6 +143,12 @@ export default function DeploymentsPage() {
                         <td className="px-4 py-2.5 text-gray-700 font-mono text-xs">{d.ref}</td>
                         <td className="px-4 py-2.5">
                           <code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">{d.sha}</code>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          {d.version
+                            ? <span className="text-xs font-medium bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded">{d.version}</span>
+                            : <span className="text-xs text-gray-300">—</span>
+                          }
                         </td>
                         <td className="px-4 py-2.5"><StatusBadge status={d.status} /></td>
                         <td className="px-4 py-2.5 text-xs text-gray-500" title={d.deployedAt}>
