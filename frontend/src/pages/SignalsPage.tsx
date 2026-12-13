@@ -142,11 +142,11 @@ export default function SignalsPage() {
                         </>
                       )}
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
-                        {sig.metadata.repo && <span><span className="font-medium">Repo:</span> {String(sig.metadata.repo)}</span>}
-                        {sig.metadata.chatLabel && <span><span className="font-medium">Chat:</span> {String(sig.metadata.chatLabel)}</span>}
-                        {sig.metadata.from && <span><span className="font-medium">From:</span> {String(sig.metadata.from)}</span>}
-                        {sig.metadata.subject && <span><span className="font-medium">Subject:</span> {String(sig.metadata.subject)}</span>}
-                        {sig.entry?.title && <span><span className="font-medium">Entry:</span> {sig.entry.title}</span>}
+                        {!!sig.metadata.repo && <span><span className="font-medium">Repo:</span> {String(sig.metadata.repo)}</span>}
+                        {!!sig.metadata.chatLabel && <span><span className="font-medium">Chat:</span> {String(sig.metadata.chatLabel)}</span>}
+                        {!!sig.metadata.from && <span><span className="font-medium">From:</span> {String(sig.metadata.from)}</span>}
+                        {!!sig.metadata.subject && <span><span className="font-medium">Subject:</span> {String(sig.metadata.subject)}</span>}
+                        {!!sig.entry?.title && <span><span className="font-medium">Entry:</span> {sig.entry.title}</span>}
                       </div>
                       {sig.entry?.tags.length ? (
                         <div className="flex gap-1 flex-wrap">
