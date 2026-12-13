@@ -196,6 +196,7 @@ export default function TasksPage() {
             <a href="/" className="text-gray-500 hover:text-gray-800">Capture</a>
             <a href="/search" className="text-gray-500 hover:text-gray-800">Search</a>
             <a href="/tickets" className="text-gray-500 hover:text-gray-800">Tickets</a>
+            <a href="/signals" className="text-gray-500 hover:text-gray-800">Signals</a>
           </div>
         </div>
 

@@ -1,4 +1,4 @@
-import type { Ticket, TicketIssueType, TicketStatus, TicketPriority, Prisma } from "@prisma/client";
+import type { Ticket, TicketIssueType, TicketStatus, TicketPriority, Signal, Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 
 export interface CreateTicketInput {
@@ -125,5 +125,23 @@ export async function linkSignalToTicket(ticketId: string, signalId: string) {
     where: { ticketId_signalId: { ticketId, signalId } },
     create: { ticketId, signalId },
     update: {},
+  });
+}
+
+export interface ListSignalsInput {
+  userId: string;
+  processed?: boolean;
+  limit?: number;
+}
+
+export async function listSignals(input: ListSignalsInput): Promise<(Signal & { entry: { tags: string[]; createdAt: Date } | null })[]> {
+  return prisma.signal.findMany({
+    where: {
+      userId: input.userId,
+      ...(input.processed !== undefined ? { processed: input.processed } : {}),
+    },
+    orderBy: [{ urgency: "desc" }, { confidence: "desc" }, { createdAt: "desc" }],
+    take: input.limit ?? 200,
+    include: { entry: { select: { tags: true, createdAt: true } } },
   });
 }

@@ -69,6 +69,19 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export interface Signal {
+  id: string;
+  userId: string;
+  entryId: string;
+  topic: string;
+  confidence: number;
+  urgency: number;
+  processed: boolean;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  entry: { tags: string[]; createdAt: string } | null;
+}
+
 export type TicketStatus = "OPEN" | "IN_PROGRESS" | "IN_REVIEW" | "CLOSED";
 export type TicketPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
 export type TicketIssueType = "BUG" | "FEATURE" | "ENHANCEMENT" | "TASK" | "CHORE";
@@ -223,4 +236,12 @@ export const api = {
     request<{ todo: TodoItem }>("/todos", { method: "POST", body: JSON.stringify(data) }),
 
   markTodoDone: (id: string) => request<{ todo: TodoItem }>(`/todos/${id}/done`, { method: "PATCH" }),
+
+  listSignals: (params?: { processed?: boolean; limit?: number }) => {
+    const p = new URLSearchParams();
+    if (params?.processed !== undefined) p.set("processed", String(params.processed));
+    if (params?.limit) p.set("limit", String(params.limit));
+    const qs = p.toString();
+    return request<{ signals: Signal[] }>(`/signals${qs ? `?${qs}` : ""}`);
+  },
 };

@@ -7,6 +7,7 @@ import {
   getTicket,
   updateTicket,
   addComment,
+  listSignals,
 } from "./tickets.service";
 import { createTodo, listTodos, markTodoDone } from "./todos.service";
 
@@ -107,6 +108,19 @@ ticketsRouter.post("/tickets/:id/comments", async (req: Request, res: Response, 
       return res.status(404).json({ error: "Ticket not found." });
     const comment = await addComment(req.params.id, req.user!.email, text);
     res.status(201).json({ comment });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── Signals ───────────────────────────────────────────────────────────────────
+
+ticketsRouter.get("/signals", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const processed = req.query.processed === "true" ? true : req.query.processed === "false" ? false : undefined;
+    const limit = req.query.limit ? Math.min(Number(req.query.limit), 500) : 200;
+    const signals = await listSignals({ userId: req.user!.id, processed, limit });
+    res.json({ signals });
   } catch (err) {
     next(err);
   }

@@ -44,6 +44,7 @@ export default function SearchPage() {
           <Link to="/" className="text-gray-500 hover:text-gray-900">Capture</Link>
           <span className="font-medium text-blue-600">Search</span>
           <Link to="/tickets" className="text-gray-500 hover:text-gray-900">Tickets</Link>
+          <Link to="/signals" className="text-gray-500 hover:text-gray-900">Signals</Link>
           <span className="text-gray-400">|</span>
           <span className="text-gray-500">{user?.email}</span>
           <button onClick={handleLogout} className="text-gray-400 hover:text-gray-700">Sign out</button>

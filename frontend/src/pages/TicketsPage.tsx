@@ -69,7 +69,7 @@ function Nav() {
       <div className="flex items-center gap-6">
         <span className="font-semibold text-gray-900">VA</span>
         <div className="flex gap-4 text-sm">
-          {[["Capture", "/"], ["Search", "/search"], ["Tickets", "/tickets"], ["Tasks", "/tasks"]].map(([label, href]) => (
+          {[["Capture", "/"], ["Search", "/search"], ["Tickets", "/tickets"], ["Signals", "/signals"], ["Tasks", "/tasks"]].map(([label, href]) => (
             <a
               key={href}
               href={href}
