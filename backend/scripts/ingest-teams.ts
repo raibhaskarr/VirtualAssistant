@@ -438,6 +438,7 @@ async function ingestThread(
     tags,
     metadata: { ...metadata, threadId: thread.rootId, messageDate: date },
     userId,
+    createdAt: new Date(date),
   });
 
   knownIds.add(thread.rootId);

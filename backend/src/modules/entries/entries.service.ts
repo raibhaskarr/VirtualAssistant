@@ -10,6 +10,7 @@ export interface CaptureEntryInput {
   tags?: string[];
   metadata?: Record<string, unknown>;
   userId: string;
+  createdAt?: Date;
 }
 
 export interface SearchInput {
@@ -46,6 +47,7 @@ export async function captureEntry(input: CaptureEntryInput): Promise<Entry> {
       tags: input.tags ?? [],
       metadata: (input.metadata ?? {}) as Prisma.InputJsonValue,
       userId: input.userId,
+      ...(input.createdAt ? { createdAt: input.createdAt } : {}),
     },
   });
 

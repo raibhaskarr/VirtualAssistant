@@ -401,6 +401,7 @@ async function main() {
             url: commit.html_url,
           },
           userId: user.id,
+          createdAt: new Date(commit.commit.author.date),
         });
         ingested++;
         process.stdout.write(".");
@@ -430,6 +431,7 @@ async function main() {
           await captureEntry({
             text: prEntry.text, title: prEntry.title, source: "API",
             tags: prEntry.tags, metadata: prEntry.metadata, userId: user.id,
+            createdAt: pr.merged_at ? new Date(pr.merged_at) : undefined,
           });
           prIngested++;
           process.stdout.write("P");

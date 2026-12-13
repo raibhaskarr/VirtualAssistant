@@ -302,6 +302,7 @@ async function main() {
               messageCount: msgs.length,
             },
             userId: user.id,
+            createdAt: new Date(first.receivedDateTime),
           });
           knownIds.add(convId);
           ingested++;
