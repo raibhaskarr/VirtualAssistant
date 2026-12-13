@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, clearToken, getStoredUser, type Signal } from "../api";
+import CreateTicketModal from "../components/CreateTicketModal";
 
 function ConfidenceBadge({ value }: { value: number }) {
   const pct = Math.round(value * 100);
@@ -91,7 +92,7 @@ export default function SignalsPage() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [creatingTicket, setCreatingTicket] = useState<string | null>(null);
+  const [ticketModal, setTicketModal] = useState<Signal | null>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -117,23 +118,9 @@ export default function SignalsPage() {
     return ms ?? s.entry?.tags.find((t) => ["github", "teams", "email"].includes(t)) ?? "unknown";
   };
 
-  async function createTicketFromSignal(sig: Signal) {
-    setCreatingTicket(sig.id);
-    try {
-      const summary = typeof sig.metadata?.summary === "string" ? sig.metadata.summary : "";
-      const ticket = await api.createTicket({
-        title: sig.topic,
-        body: summary || undefined,
-        issueType: "TASK",
-        priority: sig.urgency >= 0.7 ? "HIGH" : sig.urgency >= 0.4 ? "MEDIUM" : "LOW",
-      });
-      await api.attachSignalToTicket(sig.id, ticket.ticket.id);
-      setSignals((ss) => ss.map((s) => s.id === sig.id ? { ...s, ticketId: ticket.ticket.id } : s));
-    } catch (e) {
-      alert((e as Error).message);
-    } finally {
-      setCreatingTicket(null);
-    }
+  function handleTicketCreated(sig: Signal, ticketId: string) {
+    setSignals((ss) => ss.map((s) => s.id === sig.id ? { ...s, ticketId } : s));
+    setTicketModal(null);
   }
 
   return (
@@ -302,11 +289,10 @@ export default function SignalsPage() {
                       {!sig.ticketId && (
                         <div className="pt-1 border-t border-gray-100">
                           <button
-                            onClick={() => createTicketFromSignal(sig)}
-                            disabled={creatingTicket === sig.id}
-                            className="text-xs px-3 py-1.5 rounded-lg bg-gray-900 text-white hover:bg-gray-700 disabled:opacity-50"
+                            onClick={() => setTicketModal(sig)}
+                            className="text-xs px-3 py-1.5 rounded-lg bg-gray-900 text-white hover:bg-gray-700"
                           >
-                            {creatingTicket === sig.id ? "Creating…" : "Create ticket →"}
+                            Create ticket →
                           </button>
                         </div>
                       )}
@@ -329,6 +315,14 @@ export default function SignalsPage() {
           </div>
         )}
       </div>
+
+      {ticketModal && (
+        <CreateTicketModal
+          signal={ticketModal}
+          onCreated={(ticketId) => handleTicketCreated(ticketModal, ticketId)}
+          onClose={() => setTicketModal(null)}
+        />
+      )}
     </div>
   );
 }

@@ -170,6 +170,8 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
 
+  listUsers: () => request<{ users: Pick<User, "id" | "email" | "name" | "role">[] }>("/users"),
+
   captureEntry: (data: { text: string; title?: string; source: Entry["source"]; tags?: string[] }) =>
     request<{ entry: Entry }>("/entries", {
       method: "POST",

@@ -12,6 +12,7 @@ import {
   attachSignalToTicket,
 } from "./tickets.service";
 import { createTodo, listTodos, markTodoDone } from "./todos.service";
+import { sendTeamsMessage } from "../../lib/teams-notify";
 
 export const ticketsRouter = Router();
 
@@ -72,6 +73,17 @@ ticketsRouter.post("/tickets", async (req: Request, res: Response, next: NextFun
   try {
     const body = CreateTicketSchema.parse(req.body);
     const ticket = await createTicket({ userId: req.user!.id, ...body });
+    // Fire-and-forget Teams notification to each assignee
+    if (ticket.assigneeEmails.length > 0) {
+      const appUrl = process.env["APP_URL"] ?? "https://va.tradesocio.com";
+      const msg = `📋 New ticket assigned to you: [#${ticket.number}] ${ticket.title}\n` +
+                  `Type: ${ticket.issueType}  Priority: ${ticket.priority}` +
+                  (ticket.estimatePoints ? `  Estimate: ${ticket.estimatePoints}pts` : "") +
+                  `\n${appUrl}/tickets/${ticket.id}`;
+      for (const email of ticket.assigneeEmails) {
+        sendTeamsMessage(email, msg).catch((e) => console.warn("[teams-notify]", e.message));
+      }
+    }
     res.status(201).json({ ticket });
   } catch (err) {
     next(err);

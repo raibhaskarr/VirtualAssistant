@@ -2,6 +2,8 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod";
 import { env } from "../../config/env";
 import { createUser, signToken, verifyCredentials } from "./auth.service";
+import { requireAuth } from "../../middleware/requireAuth";
+import { prisma } from "../../config/prisma";
 
 export const authRouter = Router();
 
@@ -29,6 +31,18 @@ authRouter.post("/admin/users", async (req: Request, res: Response, next: NextFu
   } catch (err) {
     next(err);
   }
+});
+
+// List human team members (for assignee dropdowns)
+authRouter.get("/users", requireAuth, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const users = await prisma.user.findMany({
+      where: { isAgent: false },
+      select: { id: true, email: true, name: true, role: true },
+      orderBy: { name: "asc" },
+    });
+    res.json({ users });
+  } catch (err) { next(err); }
 });
 
 authRouter.post("/auth/login", async (req: Request, res: Response, next: NextFunction) => {
