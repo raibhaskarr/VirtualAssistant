@@ -76,7 +76,8 @@ export interface Signal {
   topic: string;
   confidence: number;
   urgency: number;
-  processed: boolean;
+  dropped: boolean;
+  ticketId: string | null;
   metadata: Record<string, unknown>;
   createdAt: string;
   entry: { tags: string[]; createdAt: string; title: string | null } | null;
@@ -237,14 +238,23 @@ export const api = {
 
   markTodoDone: (id: string) => request<{ todo: TodoItem }>(`/todos/${id}/done`, { method: "PATCH" }),
 
-  listSignals: (params?: { processed?: boolean; source?: string; from?: string; to?: string; limit?: number }) => {
+  listSignals: (params?: { state?: string; source?: string; from?: string; to?: string; limit?: number }) => {
     const p = new URLSearchParams();
-    if (params?.processed !== undefined) p.set("processed", String(params.processed));
+    if (params?.state && params.state !== "all") p.set("state", params.state);
     if (params?.source && params.source !== "all") p.set("source", params.source);
     if (params?.from) p.set("from", params.from);
-    if (params?.to) p.set("to", params.to);
+    if (params?.to)   p.set("to", params.to);
     if (params?.limit) p.set("limit", String(params.limit));
     const qs = p.toString();
     return request<{ signals: Signal[] }>(`/signals${qs ? `?${qs}` : ""}`);
   },
+
+  dropSignal: (id: string) =>
+    request<{ signal: Signal }>(`/signals/${id}/drop`, { method: "PATCH" }),
+
+  attachSignalToTicket: (id: string, ticketId: string) =>
+    request<{ signal: Signal }>(`/signals/${id}/ticket`, {
+      method: "PATCH",
+      body: JSON.stringify({ ticketId }),
+    }),
 };

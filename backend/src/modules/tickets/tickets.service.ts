@@ -105,32 +105,16 @@ export async function getTicket(ticketId: string) {
     where: { id: ticketId },
     include: {
       signals: {
-        include: { signal: { select: { topic: true, confidence: true, urgency: true, createdAt: true } } },
+        select: { id: true, topic: true, confidence: true, urgency: true, createdAt: true },
       },
       comments: { orderBy: { createdAt: "asc" } },
     },
   });
 }
 
-export async function findOrCreateOpenTicket(userId: string, title: string): Promise<Ticket> {
-  const existing = await prisma.ticket.findFirst({
-    where: { userId, title, status: { in: ["OPEN", "IN_PROGRESS"] } },
-  });
-  if (existing) return existing;
-  return createTicket({ userId, title });
-}
-
-export async function linkSignalToTicket(ticketId: string, signalId: string) {
-  return prisma.ticketSignal.upsert({
-    where: { ticketId_signalId: { ticketId, signalId } },
-    create: { ticketId, signalId },
-    update: {},
-  });
-}
-
 export interface ListSignalsInput {
   userId: string;
-  processed?: boolean;
+  state?: "unreviewed" | "linked" | "dropped" | "all";
   source?: string;
   from?: Date;
   to?: Date;
@@ -138,20 +122,40 @@ export interface ListSignalsInput {
 }
 
 export async function listSignals(input: ListSignalsInput): Promise<(Signal & { entry: { tags: string[]; createdAt: Date; title: string | null } | null })[]> {
+  const stateFilter =
+    input.state === "unreviewed" ? { dropped: false, ticketId: null } :
+    input.state === "linked"     ? { ticketId: { not: null } } :
+    input.state === "dropped"    ? { dropped: true } :
+    {};
+
   return prisma.signal.findMany({
     where: {
       userId: input.userId,
-      ...(input.processed !== undefined ? { processed: input.processed } : {}),
+      ...stateFilter,
       ...(input.source ? { metadata: { path: ["source"], equals: input.source } } : {}),
       ...(input.from || input.to ? {
         createdAt: {
           ...(input.from ? { gte: input.from } : {}),
-          ...(input.to ? { lte: input.to } : {}),
+          ...(input.to   ? { lte: input.to }   : {}),
         },
       } : {}),
     },
     orderBy: [{ createdAt: "desc" }],
     take: input.limit ?? 200,
     include: { entry: { select: { tags: true, createdAt: true, title: true } } },
+  });
+}
+
+export async function dropSignal(signalId: string, userId: string): Promise<Signal> {
+  return prisma.signal.update({
+    where: { id: signalId, userId },
+    data: { dropped: true },
+  });
+}
+
+export async function attachSignalToTicket(signalId: string, ticketId: string, userId: string): Promise<Signal> {
+  return prisma.signal.update({
+    where: { id: signalId, userId },
+    data: { ticketId },
   });
 }

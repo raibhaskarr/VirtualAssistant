@@ -25,6 +25,8 @@ model User {
   passwordHash String
   name         String?
   role         UserRole   @default(MEMBER)
+  isAgent      Boolean    @default(false)
+  agentType    String?
   createdAt    DateTime   @default(now())
   entries      Entry[]
   auditLogs    AuditLog[]
@@ -74,6 +76,10 @@ model AgentTask {
   description   String
   repoPath      String
   sourceEntryId String?         @db.Uuid
+  ticketId      String?         @db.Uuid
+  ticket        Ticket?         @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  agentName     String          @default("claude-code")
+  worktreePath  String?
   status        AgentTaskStatus @default(PENDING)
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
@@ -158,13 +164,19 @@ model Ticket {
   closedAt        DateTime?
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
-  signals         TicketSignal[]
+  parentTicketId  String?         @db.Uuid
+  parent          Ticket?         @relation("TicketTree", fields: [parentTicketId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children        Ticket[]        @relation("TicketTree")
+  agentIteration  Int             @default(0)
+  signals         Signal[]
   comments        TicketComment[]
+  agentTasks      AgentTask[]
 
   @@unique([userId, number])
   @@index([userId, status, createdAt])
   @@index([issueType, status])
   @@index([status, priority])
+  @@index([parentTicketId])
 }
 
 // Lightweight personal/team to-do items. Simpler than tickets.
@@ -196,30 +208,23 @@ model TodoItem {
 }
 
 model Signal {
-  id          String         @id @default(uuid()) @db.Uuid
-  userId      String         @db.Uuid
-  user        User           @relation(fields: [userId], references: [id])
-  entryId     String         @db.Uuid
-  entry       Entry          @relation(fields: [entryId], references: [id])
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  user        User      @relation(fields: [userId], references: [id])
+  entryId     String    @db.Uuid
+  entry       Entry     @relation(fields: [entryId], references: [id])
+  ticketId    String?   @db.Uuid
+  ticket      Ticket?   @relation(fields: [ticketId], references: [id], onDelete: SetNull)
   topic       String
   confidence  Float
-  urgency     Float          @default(0)
-  metadata    Json           @default("{}")
-  processed   Boolean        @default(false)
-  createdAt   DateTime       @default(now())
-  tickets     TicketSignal[]
+  urgency     Float     @default(0)
+  metadata    Json      @default("{}")
+  dropped     Boolean   @default(false)
+  createdAt   DateTime  @default(now())
 
   @@index([userId, topic, createdAt])
-  @@index([processed, createdAt])
-}
-
-model TicketSignal {
-  ticketId  String @db.Uuid
-  signalId  String @db.Uuid
-  ticket    Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
-  signal    Signal @relation(fields: [signalId], references: [id], onDelete: Cascade)
-
-  @@id([ticketId, signalId])
+  @@index([dropped, createdAt])
+  @@index([ticketId])
 }
 
 model TicketComment {

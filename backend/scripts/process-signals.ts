@@ -19,7 +19,6 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import { PrismaClient } from "@prisma/client";
-import { findOrCreateOpenTicket, linkSignalToTicket } from "../src/modules/tickets/tickets.service";
 
 const prisma = new PrismaClient({ log: ["error"] });
 const anthropic = new Anthropic({ apiKey: process.env["ANTHROPIC_API_KEY"]! });
@@ -31,9 +30,6 @@ function flagValue(flag: string, def?: string) {
 }
 
 const dryRun = argv.includes("--dry-run");
-const allProcessed = argv.includes("--all-processed"); // backfill: mark every signal as processed (historical, no tickets)
-const confidenceThreshold = Number(flagValue("--confidence", "0.7"));
-const minSignals = Number(flagValue("--min-signals", "2"));
 const sinceDate = new Date(flagValue("--since") ?? Date.now() - 2 * 24 * 60 * 60 * 1000);
 const limitEntries = flagValue("--limit") ? Number(flagValue("--limit")) : undefined;
 const MCP_EMAIL = process.env["MCP_USER_EMAIL"]!;
@@ -114,8 +110,7 @@ async function main() {
   if (!user) { console.error(`No user: ${MCP_EMAIL}`); process.exit(1); }
 
   console.log(`Signal processor — user: ${user.email}`);
-  console.log(`Since: ${sinceDate.toISOString().slice(0, 10)}, dry-run: ${dryRun}`);
-  console.log(`Ticket threshold: confidence >= ${confidenceThreshold}, min ${minSignals} signals\n`);
+  console.log(`Since: ${sinceDate.toISOString().slice(0, 10)}, dry-run: ${dryRun}\n`);
 
   // Find entries that don't have signals yet, in the lookback window
   const entries = await prisma.entry.findMany({
@@ -194,8 +189,6 @@ async function main() {
         if (entryMeta.subject)     richMeta.subject     = entryMeta.subject;
         if (entryMeta.from)        richMeta.from        = entryMeta.from;
 
-        // GitHub signals are already-shipped code; backfill runs (--all-processed) mark everything as historical
-        const markProcessed = entrySource === "github" || allProcessed;
         await prisma.signal.create({
           data: {
             userId: user.id,
@@ -203,7 +196,6 @@ async function main() {
             topic: sig.topic,
             confidence: sig.confidence,
             urgency: sig.urgency,
-            processed: markProcessed,
             metadata: richMeta as never,
             createdAt: entry.createdAt, // use the entry's event time, not ingest time
           },
@@ -224,60 +216,6 @@ async function main() {
 
   console.log(`\nSignals extracted: ${signalCount}, entries skipped (too short): ${skipped}`);
 
-  // ── Cluster signals → auto-create tickets ───────────────────────────────────
-
-  if (dryRun) {
-    console.log("\n[dry-run] Skipping ticket creation phase");
-    await prisma.$disconnect();
-    return;
-  }
-
-  // Find unprocessed signals grouped by topic
-  const unprocessed = await prisma.signal.findMany({
-    where: { userId: user.id, processed: false },
-    orderBy: { createdAt: "asc" },
-  });
-
-  // Group by normalized topic
-  const byTopic = new Map<string, typeof unprocessed>();
-  for (const sig of unprocessed) {
-    const key = sig.topic.toLowerCase().trim();
-    if (!byTopic.has(key)) byTopic.set(key, []);
-    byTopic.get(key)!.push(sig);
-  }
-
-  let ticketsCreated = 0;
-  let signalsLinked = 0;
-
-  for (const [, group] of byTopic) {
-    const avgConf = group.reduce((s, g) => s + g.confidence, 0) / group.length;
-    const maxUrgency = Math.max(...group.map((g) => g.urgency));
-    const representativeTopic = group[0].topic;
-
-    // Auto-create ticket if threshold met
-    if (avgConf >= confidenceThreshold && group.length >= minSignals) {
-      const ticket = await findOrCreateOpenTicket(user.id, representativeTopic);
-      const isNew = ticket.createdAt.getTime() > Date.now() - 5000;
-
-      if (isNew) {
-        console.log(`  [ticket] #${ticket.number} created: "${representativeTopic}" (${group.length} signals, conf ${avgConf.toFixed(2)}, urgency ${maxUrgency.toFixed(2)})`);
-        ticketsCreated++;
-      }
-
-      for (const sig of group) {
-        await linkSignalToTicket(ticket.id, sig.id);
-        signalsLinked++;
-      }
-    }
-
-    // Mark all as processed regardless (even if below threshold)
-    await prisma.signal.updateMany({
-      where: { id: { in: group.map((g) => g.id) } },
-      data: { processed: true },
-    });
-  }
-
-  console.log(`\nTickets created: ${ticketsCreated}, Signals linked: ${signalsLinked}`);
   console.log(`\n${"═".repeat(50)}`);
   console.log("Signal processing complete.");
 

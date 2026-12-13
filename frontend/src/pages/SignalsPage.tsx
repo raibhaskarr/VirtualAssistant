@@ -36,7 +36,7 @@ export default function SignalsPage() {
   const [signals, setSignals] = useState<Signal[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [status, setStatus] = useState<"all" | "unprocessed" | "processed">("all");
+  const [state, setState] = useState<"all" | "unreviewed" | "linked" | "dropped">("unreviewed");
   const [source, setSource] = useState<"all" | "github" | "teams" | "email">("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -44,9 +44,8 @@ export default function SignalsPage() {
 
   useEffect(() => {
     setLoading(true);
-    const processed = status === "all" ? undefined : status === "processed";
     api.listSignals({
-      processed,
+      state: state === "all" ? undefined : state,
       source: source === "all" ? undefined : source,
       from: dateFrom || undefined,
       to: dateTo || undefined,
@@ -55,7 +54,7 @@ export default function SignalsPage() {
       .then((r) => { setSignals(r.signals); setError(""); })
       .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(false));
-  }, [status, source, dateFrom, dateTo]);
+  }, [state, source, dateFrom, dateTo]);
 
   function handleLogout() {
     clearToken();
@@ -93,13 +92,13 @@ export default function SignalsPage() {
           <div className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap gap-3 items-center">
             {/* Status */}
             <div className="flex gap-1 bg-gray-100 rounded-lg p-1 text-sm">
-              {(["all", "unprocessed", "processed"] as const).map((f) => (
+              {(["unreviewed", "linked", "dropped", "all"] as const).map((f) => (
                 <button
                   key={f}
-                  onClick={() => setStatus(f)}
-                  className={`px-3 py-1 rounded-md font-medium transition-colors ${status === f ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"}`}
+                  onClick={() => setState(f)}
+                  className={`px-3 py-1 rounded-md font-medium transition-colors ${state === f ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"}`}
                 >
-                  {f === "all" ? "All" : f === "unprocessed" ? "Active" : "Processed"}
+                  {f === "unreviewed" ? "Unreviewed" : f === "linked" ? "Ticketed" : f === "dropped" ? "Dropped" : "All"}
                 </button>
               ))}
             </div>
@@ -164,9 +163,7 @@ export default function SignalsPage() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-medium text-gray-900">{sig.topic}</span>
-                          {!sig.processed && (
-                            <span className="text-xs bg-orange-100 text-orange-700 px-2 py-0.5 rounded font-medium">active</span>
-                          )}
+                          {sig.ticketId && (<span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded font-medium">ticketed</span>)}
                         </div>
                         {summary && (
                           <p className="text-xs text-gray-500 mt-1 line-clamp-2 text-left">{summary}</p>
@@ -224,6 +221,14 @@ export default function SignalsPage() {
                           ))}
                         </div>
                       ) : null}
+                      {!sig.dropped && !sig.ticketId && (
+                        <div className="flex gap-2 pt-1 border-t border-gray-100">
+                          <button
+                            onClick={async (e) => { e.stopPropagation(); await api.dropSignal(sig.id); setSignals(ss => ss.filter(s => s.id !== sig.id)); }}
+                            className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-100"
+                          >Drop</button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
