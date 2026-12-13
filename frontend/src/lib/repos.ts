@@ -3,7 +3,7 @@ export const TRADESOCIO_REPOS = [
   "CommonLibraryLinux", "CommonLibraryWindows", "E2ETesting",
   "EH-API", "EH-AdminPanel", "ExecutionHub", "FeedHealthMonitor",
   "MT4API", "MT5Feeder", "MT5Gateway", "ORMSV2", "ORMSV2-Admin",
-  "OZFeeder", "OZGateway", "RedisFeeder", "VirtualDealer",
+  "OZFeeder", "OZGateway", "PXMFeeder", "GDSFeeder", "RedisFeeder", "VirtualDealer",
   "GlobalRHMService", "ObservabilityTicketBot", "StressRunner", "VirtualAssistant",
 ];
 
