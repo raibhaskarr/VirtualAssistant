@@ -28,12 +28,12 @@ export interface UpdateTicketInput {
   status?: TicketStatus;
   priority?: TicketPriority;
   assigneeEmails?: string[];
-  linkedPrUrl?: string;
-  linkedBranch?: string;
+  linkedPrUrl?: string | null;
+  linkedBranch?: string | null;
   labels?: string[];
-  milestone?: string;
-  estimatePoints?: number;
-  body?: string;
+  milestone?: string | null;
+  estimatePoints?: number | null;
+  body?: string | null;
 }
 
 async function nextNumber(userId: string): Promise<number> {
