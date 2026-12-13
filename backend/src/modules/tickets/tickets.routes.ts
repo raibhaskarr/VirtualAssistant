@@ -19,7 +19,7 @@ export const ticketsRouter = Router();
 ticketsRouter.use(requireAuth);
 
 const IssueTypeSchema = z.enum(["BUG", "FEATURE", "ENHANCEMENT", "TASK", "CHORE"]);
-const StatusSchema = z.enum(["OPEN", "IN_PROGRESS", "IN_REVIEW", "CLOSED"]);
+const StatusSchema = z.enum(["OPEN", "IN_PROGRESS", "IN_REVIEW", "QA", "DEPLOYED", "CLOSED"]);
 const PrioritySchema = z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]);
 
 const CreateTicketSchema = z.object({

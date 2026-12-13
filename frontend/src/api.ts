@@ -83,7 +83,7 @@ export interface Signal {
   entry: { tags: string[]; createdAt: string; title: string | null } | null;
 }
 
-export type TicketStatus = "OPEN" | "IN_PROGRESS" | "IN_REVIEW" | "CLOSED";
+export type TicketStatus = "OPEN" | "IN_PROGRESS" | "IN_REVIEW" | "QA" | "DEPLOYED" | "CLOSED";
 export type TicketPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
 export type TicketIssueType = "BUG" | "FEATURE" | "ENHANCEMENT" | "TASK" | "CHORE";
 

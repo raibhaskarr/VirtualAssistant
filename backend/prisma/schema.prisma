@@ -134,6 +134,8 @@ enum TicketStatus {
   OPEN
   IN_PROGRESS
   IN_REVIEW
+  QA
+  DEPLOYED
   CLOSED
 }
 

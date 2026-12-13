@@ -8,6 +8,8 @@ const STATUS_STYLES: Record<TicketStatus, string> = {
   OPEN:        "bg-blue-50 text-blue-700 border border-blue-200",
   IN_PROGRESS: "bg-yellow-50 text-yellow-700 border border-yellow-200",
   IN_REVIEW:   "bg-purple-50 text-purple-700 border border-purple-200",
+  QA:          "bg-orange-50 text-orange-700 border border-orange-200",
+  DEPLOYED:    "bg-green-50 text-green-700 border border-green-200",
   CLOSED:      "bg-gray-100 text-gray-500 border border-gray-200",
 };
 
@@ -508,11 +510,13 @@ function TodosPanel() {
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 const STATUS_FILTERS: Array<{ label: string; value: TicketStatus | "" }> = [
+  { label: "All", value: "" },
   { label: "Open", value: "OPEN" },
   { label: "In progress", value: "IN_PROGRESS" },
   { label: "In review", value: "IN_REVIEW" },
+  { label: "QA", value: "QA" },
+  { label: "Deployed", value: "DEPLOYED" },
   { label: "Closed", value: "CLOSED" },
-  { label: "All", value: "" },
 ];
 
 export default function TicketsPage() {
