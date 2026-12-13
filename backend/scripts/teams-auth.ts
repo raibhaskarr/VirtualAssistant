@@ -37,6 +37,9 @@ const SCOPES = [
   "https://graph.microsoft.com/User.Read",
   "https://graph.microsoft.com/Mail.Read",
   "https://graph.microsoft.com/MailboxSettings.Read",
+  "https://graph.microsoft.com/OnlineMeetings.Read",
+  "https://graph.microsoft.com/OnlineMeetingTranscript.Read.All",
+  "https://graph.microsoft.com/Calendars.Read",
   "offline_access",
 ].join(" ");
 

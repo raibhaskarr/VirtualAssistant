@@ -29,6 +29,9 @@ model User {
   entries      Entry[]
   auditLogs    AuditLog[]
   agentTasks   AgentTask[]
+  tickets      Ticket[]
+  todos        TodoItem[]
+  signals      Signal[]
 }
 
 model Entry {
@@ -42,6 +45,7 @@ model Entry {
   metadata  Json        @default("{}")
   createdAt DateTime    @default(now())
   updatedAt DateTime    @updatedAt
+  signals   Signal[]
 
   @@index([userId, createdAt])
   @@index([source, createdAt])
@@ -108,4 +112,124 @@ model AuditLog {
   @@index([userId, createdAt])
   @@index([action, createdAt])
   @@index([createdAt])
+}
+
+// ── Tickets (GitHub-issue style) & Signals ────────────────────────────────────
+
+enum TicketIssueType {
+  BUG
+  FEATURE
+  ENHANCEMENT
+  TASK
+  CHORE
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  IN_REVIEW
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// Full issue tracker — mirrors GitHub issue fields.
+model Ticket {
+  id              String          @id @default(uuid()) @db.Uuid
+  number          Int             // sequential per-user display number
+  userId          String          @db.Uuid
+  user            User            @relation(fields: [userId], references: [id])
+  issueType       TicketIssueType @default(TASK)
+  status          TicketStatus    @default(OPEN)
+  priority        TicketPriority  @default(MEDIUM)
+  title           String
+  body            String?
+  labels          String[]        @default([])
+  milestone       String?
+  assigneeEmails  String[]        @default([])
+  linkedPrUrl     String?
+  linkedBranch    String?
+  estimatePoints  Int?
+  closedAt        DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  signals         TicketSignal[]
+  comments        TicketComment[]
+
+  @@unique([userId, number])
+  @@index([userId, status, createdAt])
+  @@index([issueType, status])
+  @@index([status, priority])
+}
+
+// Lightweight personal/team to-do items. Simpler than tickets.
+enum TodoSource {
+  MANUAL
+  STANDUP
+  AI
+}
+
+model TodoItem {
+  id            String     @id @default(uuid()) @db.Uuid
+  userId        String     @db.Uuid
+  user          User       @relation(fields: [userId], references: [id])
+  title         String
+  notes         String?
+  assigneeEmail String?
+  dueDate       DateTime?
+  done          Boolean    @default(false)
+  doneAt        DateTime?
+  source        TodoSource @default(MANUAL)
+  standupDate   DateTime?
+  metadata      Json       @default("{}")
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([userId, done, createdAt])
+  @@index([assigneeEmail, done])
+  @@index([standupDate])
+}
+
+model Signal {
+  id          String         @id @default(uuid()) @db.Uuid
+  userId      String         @db.Uuid
+  user        User           @relation(fields: [userId], references: [id])
+  entryId     String         @db.Uuid
+  entry       Entry          @relation(fields: [entryId], references: [id])
+  topic       String
+  confidence  Float
+  urgency     Float          @default(0)
+  metadata    Json           @default("{}")
+  processed   Boolean        @default(false)
+  createdAt   DateTime       @default(now())
+  tickets     TicketSignal[]
+
+  @@index([userId, topic, createdAt])
+  @@index([processed, createdAt])
+}
+
+model TicketSignal {
+  ticketId  String @db.Uuid
+  signalId  String @db.Uuid
+  ticket    Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  signal    Signal @relation(fields: [signalId], references: [id], onDelete: Cascade)
+
+  @@id([ticketId, signalId])
+}
+
+model TicketComment {
+  id        String   @id @default(uuid()) @db.Uuid
+  ticketId  String   @db.Uuid
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author    String
+  text      String
+  metadata  Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  @@index([ticketId, createdAt])
 }

@@ -128,13 +128,24 @@ async function graphPageAll<T>(path: string): Promise<T[]> {
   let url: string | null = `${GRAPH}${path}`;
   while (url) {
     const token = await getAccessToken();
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (res.status === 429) {
-      const retry = Number(res.headers.get("Retry-After") ?? "10");
-      await sleep(retry * 1000);
-      continue;
+    let attempts = 0;
+    let res: Response | null = null;
+    while (attempts < 4) {
+      res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.status === 429) {
+        const retry = Number(res.headers.get("Retry-After") ?? "10");
+        await sleep(retry * 1000);
+        attempts = 0;
+        continue;
+      }
+      if (res.status === 504 || res.status === 503 || res.status === 500) {
+        attempts++;
+        await sleep(attempts * 5000);
+        continue;
+      }
+      break;
     }
-    if (!res.ok) break;
+    if (!res || !res.ok) break;
     const data = (await res.json()) as { value: T[]; "@odata.nextLink"?: string };
     items.push(...(data.value ?? []));
     url = data["@odata.nextLink"] ?? null;
@@ -501,26 +512,42 @@ async function ingestTeamChannels(userId: string, knownIds: Set<string>): Promis
   return total;
 }
 
-// ── Chat ingestion (1:1 and group) ───────────────────────────────────────────
+// ── Chat allowlist ────────────────────────────────────────────────────────────
+// Only these named group chats are ingested. 1:1 DMs and meeting chats are
+// skipped entirely (meeting transcripts are handled by ingest-meeting-transcripts.ts).
+
+const CHAT_ALLOWLIST = [
+  "ORMS-V2",
+  "ORMS -V1",
+  "GOM/Investec Web/API dev",
+  "Investec / Tradesocio Support Chat",
+  "Investec - Bongani",
+  "Innovation Lab",
+  "INV / TS Production FIX",
+  "Fynxt X Tradesocio - Integration",
+  "MT5 Feeder Dev Grp",
+  "GO / Tradesocio",
+  "8540605 Eric koh service group",
+];
+
+function chatAllowed(topic: string | undefined): boolean {
+  if (!topic) return false;
+  const t = topic.trim().toLowerCase();
+  return CHAT_ALLOWLIST.some((name) => t === name.toLowerCase());
+}
+
+// ── Chat ingestion (group only, allowlisted) ──────────────────────────────────
 
 async function ingestChats(userId: string, knownIds: Set<string>): Promise<number> {
   let total = 0;
 
   const chats = await graphPageAll<GhChat>("/me/chats?$expand=members");
-  console.log(`\nChats: found ${chats.length} chats`);
+  const groupChats = chats.filter((c) => c.chatType === "group");
+  const allowed = groupChats.filter((c) => chatAllowed(c.topic));
+  console.log(`\nChats: ${chats.length} total → ${groupChats.length} group → ${allowed.length} allowlisted`);
 
-  for (const chat of chats) {
-    if (chat.chatType === "oneOnOne" && skipDms) continue;
-
-    const otherMembers = (chat.members ?? [])
-      .filter((m) => m.displayName)
-      .map((m) => m.displayName!)
-      .join(", ");
-
-    const chatLabel =
-      chat.chatType === "oneOnOne"
-        ? `DM: ${otherMembers}`
-        : chat.topic || `Group: ${otherMembers.slice(0, 60)}`;
+  for (const chat of allowed) {
+    const chatLabel = chat.topic!;
 
     let messages: GhMessage[] = [];
     try {
@@ -528,31 +555,19 @@ async function ingestChats(userId: string, knownIds: Set<string>): Promise<numbe
         `/me/chats/${chat.id}/messages?$filter=lastModifiedDateTime gt ${sinceDate.toISOString()}&$top=50`
       );
     } catch (err) {
-      console.warn(`  [skip chat] ${(err as Error).message.slice(0, 100)}`);
+      console.warn(`  [skip] ${chatLabel}: ${(err as Error).message.slice(0, 100)}`);
       await sleep(delayMs);
       continue;
     }
 
-    // Chats are flat (no reply threading) — group by time window instead
     const threads = groupByTimeWindow(messages);
     let ingested = 0;
 
     for (const thread of threads) {
-      // Personal filter on 1:1 DMs
-      if (chat.chatType === "oneOnOne") {
-        const fullText = [thread.root, ...thread.replies].map(extractText).join(" ");
-        if (isPersonal(fullText)) continue;
-      }
-
-      const tags =
-        chat.chatType === "oneOnOne"
-          ? ["teams", "dm"]
-          : ["teams", "group-chat"];
-
       const ok = await ingestThread(
         thread,
-        chatLabel,
-        tags,
+        `Group chat: ${chatLabel}`,
+        ["teams", "group-chat"],
         { chatId: chat.id, chatType: chat.chatType, chatLabel },
         userId,
         knownIds,

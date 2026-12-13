@@ -98,14 +98,27 @@ async function graphPageAll<T>(path: string): Promise<T[]> {
   let url: string | null = `${GRAPH}${path}`;
   while (url) {
     const token = await getAccessToken();
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (res.status === 429) {
-      const wait = Number(res.headers.get("Retry-After") ?? "10");
-      console.warn(`  Rate limited — waiting ${wait}s`);
-      await sleep(wait * 1000);
-      continue;
+    let attempts = 0;
+    let res: Response | null = null;
+    while (attempts < 4) {
+      res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.status === 429) {
+        const wait = Number(res.headers.get("Retry-After") ?? "10");
+        console.warn(`  Rate limited — waiting ${wait}s`);
+        await sleep(wait * 1000);
+        attempts = 0; // reset for 429
+        continue;
+      }
+      if (res.status === 504 || res.status === 503 || res.status === 500) {
+        attempts++;
+        const wait = attempts * 5;
+        console.warn(`  Graph ${res.status} (attempt ${attempts}/4) — retrying in ${wait}s`);
+        await sleep(wait * 1000);
+        continue;
+      }
+      break;
     }
-    if (!res.ok) { console.warn(`  Graph ${res.status}: ${(await res.text()).slice(0, 150)}`); break; }
+    if (!res || !res.ok) { console.warn(`  Graph ${res?.status}: ${(await res?.text() ?? "")?.slice(0, 150)}`); break; }
     const data = (await res.json()) as { value: T[]; "@odata.nextLink"?: string };
     items.push(...(data.value ?? []));
     url = data["@odata.nextLink"] ?? null;
@@ -224,11 +237,26 @@ async function main() {
       folderPath = `/me/mailFolders/${found.id}/messages`;
     }
 
-    const messages = await graphPageAll<EmailMessage>(
-      `${folderPath}?$filter=receivedDateTime ge ${sinceIso}&$select=${EMAIL_SELECT}&$top=50&$orderby=receivedDateTime desc`
-    );
+    // Fetch in 2-month windows to avoid Graph 504 on large inboxes.
+    // $orderby is intentionally omitted — it causes server-side sort timeouts on large folders.
+    const messages: EmailMessage[] = [];
+    const windowEnd = new Date();
+    let windowStart = new Date(sinceDate);
+    while (windowStart < windowEnd) {
+      const nextStart = new Date(windowStart);
+      nextStart.setMonth(nextStart.getMonth() + 2);
+      const rangeEnd = nextStart < windowEnd ? nextStart : windowEnd;
+      const rangeFilter = `receivedDateTime ge ${windowStart.toISOString()} and receivedDateTime lt ${rangeEnd.toISOString()}`;
+      const batch = await graphPageAll<EmailMessage>(
+        `${folderPath}?$filter=${encodeURIComponent(rangeFilter)}&$select=${EMAIL_SELECT}&$top=50`
+      );
+      console.log(`  [${windowStart.toISOString().slice(0,7)}→${rangeEnd.toISOString().slice(0,7)}] ${batch.length} messages`);
+      messages.push(...batch);
+      windowStart = nextStart;
+      if (windowStart < windowEnd) await sleep(delayMs);
+    }
 
-    console.log(`  Fetched ${messages.length} messages`);
+    console.log(`  Fetched ${messages.length} messages total`);
 
     const conversations = groupByConversation(messages);
     console.log(`  Grouped into ${conversations.size} conversations`);

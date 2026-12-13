@@ -20,9 +20,13 @@
     "ingest:git-history": "node --env-file=../.env --import tsx scripts/ingest-git-history.ts",
     "teams:auth": "node --env-file=../.env --import tsx scripts/teams-auth.ts",
     "ingest:teams": "node --env-file=../.env --import tsx scripts/ingest-teams.ts",
-    "ingest:email": "node --env-file=../.env --import tsx scripts/ingest-email.ts"
+    "ingest:email": "node --env-file=../.env --import tsx scripts/ingest-email.ts",
+    "ingest:transcripts": "node --env-file=../.env --import tsx scripts/ingest-meeting-transcripts.ts",
+    "signals:process": "node --env-file=../.env --import tsx scripts/process-signals.ts",
+    "standup:parse": "node --env-file=../.env --import tsx scripts/parse-standup.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.37.0",
     "@modelcontextprotocol/sdk": "^1.0.4",
     "@pravnix/ai-chunking": "file:../../../AIPlatformNode/packages/chunking",
     "@pravnix/ai-embeddings-abstractions": "file:../../../AIPlatformNode/packages/embeddings-abstractions",
