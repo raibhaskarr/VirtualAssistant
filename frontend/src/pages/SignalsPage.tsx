@@ -121,7 +121,7 @@ export default function SignalsPage() {
                       </div>
                       <div className="flex items-center gap-2 shrink-0 mt-0.5">
                         <ConfidenceBadge value={sig.confidence} />
-                        <span className="text-xs text-gray-400">{new Date(sig.createdAt).toLocaleDateString()}</span>
+                        <span className="text-xs text-gray-400">{new Date(String(sig.metadata.messageDate ?? sig.metadata.mergedAt ?? sig.metadata.authorDate ?? sig.createdAt)).toLocaleDateString()}</span>
                       </div>
                     </div>
                     <div className="flex items-center gap-3 mt-2">

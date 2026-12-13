@@ -205,6 +205,7 @@ async function main() {
             urgency: sig.urgency,
             processed: markProcessed,
             metadata: richMeta as never,
+            createdAt: entry.createdAt, // use the entry's event time, not ingest time
           },
         });
       }
