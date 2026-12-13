@@ -76,7 +76,7 @@ export interface Signal {
   topic: string;
   confidence: number;
   urgency: number;
-  dropped: boolean;
+  notes: string | null;
   ticketId: string | null;
   metadata: Record<string, unknown>;
   createdAt: string;
@@ -238,9 +238,9 @@ export const api = {
 
   markTodoDone: (id: string) => request<{ todo: TodoItem }>(`/todos/${id}/done`, { method: "PATCH" }),
 
-  listSignals: (params?: { state?: string; source?: string; from?: string; to?: string; limit?: number }) => {
+  listSignals: (params?: { ticketed?: boolean; source?: string; from?: string; to?: string; limit?: number }) => {
     const p = new URLSearchParams();
-    if (params?.state && params.state !== "all") p.set("state", params.state);
+    if (params?.ticketed !== undefined) p.set("ticketed", String(params.ticketed));
     if (params?.source && params.source !== "all") p.set("source", params.source);
     if (params?.from) p.set("from", params.from);
     if (params?.to)   p.set("to", params.to);
@@ -249,8 +249,11 @@ export const api = {
     return request<{ signals: Signal[] }>(`/signals${qs ? `?${qs}` : ""}`);
   },
 
-  dropSignal: (id: string) =>
-    request<{ signal: Signal }>(`/signals/${id}/drop`, { method: "PATCH" }),
+  updateSignalNotes: (id: string, notes: string | null) =>
+    request<{ signal: Signal }>(`/signals/${id}/notes`, {
+      method: "PATCH",
+      body: JSON.stringify({ notes }),
+    }),
 
   attachSignalToTicket: (id: string, ticketId: string) =>
     request<{ signal: Signal }>(`/signals/${id}/ticket`, {

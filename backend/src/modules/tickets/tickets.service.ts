@@ -114,7 +114,7 @@ export async function getTicket(ticketId: string) {
 
 export interface ListSignalsInput {
   userId: string;
-  state?: "unreviewed" | "linked" | "dropped" | "all";
+  ticketed?: boolean;
   source?: string;
   from?: Date;
   to?: Date;
@@ -122,16 +122,11 @@ export interface ListSignalsInput {
 }
 
 export async function listSignals(input: ListSignalsInput): Promise<(Signal & { entry: { tags: string[]; createdAt: Date; title: string | null } | null })[]> {
-  const stateFilter =
-    input.state === "unreviewed" ? { dropped: false, ticketId: null } :
-    input.state === "linked"     ? { ticketId: { not: null } } :
-    input.state === "dropped"    ? { dropped: true } :
-    {};
-
   return prisma.signal.findMany({
     where: {
       userId: input.userId,
-      ...stateFilter,
+      ...(input.ticketed === true  ? { ticketId: { not: null } } : {}),
+      ...(input.ticketed === false ? { ticketId: null }          : {}),
       ...(input.source ? { metadata: { path: ["source"], equals: input.source } } : {}),
       ...(input.from || input.to ? {
         createdAt: {
@@ -146,10 +141,10 @@ export async function listSignals(input: ListSignalsInput): Promise<(Signal & { 
   });
 }
 
-export async function dropSignal(signalId: string, userId: string): Promise<Signal> {
+export async function updateSignalNotes(signalId: string, userId: string, notes: string | null): Promise<Signal> {
   return prisma.signal.update({
     where: { id: signalId, userId },
-    data: { dropped: true },
+    data: { notes },
   });
 }
 

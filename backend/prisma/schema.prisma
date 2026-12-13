@@ -218,12 +218,12 @@ model Signal {
   topic       String
   confidence  Float
   urgency     Float     @default(0)
+  notes       String?
   metadata    Json      @default("{}")
-  dropped     Boolean   @default(false)
   createdAt   DateTime  @default(now())
 
   @@index([userId, topic, createdAt])
-  @@index([dropped, createdAt])
+  @@index([userId, createdAt])
   @@index([ticketId])
 }
 

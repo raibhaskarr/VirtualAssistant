@@ -8,7 +8,7 @@ import {
   updateTicket,
   addComment,
   listSignals,
-  dropSignal,
+  updateSignalNotes,
   attachSignalToTicket,
 } from "./tickets.service";
 import { createTodo, listTodos, markTodoDone } from "./todos.service";
@@ -119,21 +119,20 @@ ticketsRouter.post("/tickets/:id/comments", async (req: Request, res: Response, 
 
 ticketsRouter.get("/signals", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const state = ["unreviewed","linked","dropped","all"].includes(String(req.query.state))
-      ? (req.query.state as "unreviewed"|"linked"|"dropped"|"all")
-      : undefined;
     const limit = req.query.limit ? Math.min(Number(req.query.limit), 500) : 200;
     const source = typeof req.query.source === "string" && req.query.source !== "all" ? req.query.source : undefined;
     const from = typeof req.query.from === "string" && req.query.from ? new Date(req.query.from) : undefined;
     const to   = typeof req.query.to   === "string" && req.query.to   ? new Date(req.query.to + "T23:59:59Z") : undefined;
-    const signals = await listSignals({ userId: req.user!.id, state, source, from, to, limit });
+    const ticketed = req.query.ticketed === "true" ? true : req.query.ticketed === "false" ? false : undefined;
+    const signals = await listSignals({ userId: req.user!.id, ticketed, source, from, to, limit });
     res.json({ signals });
   } catch (err) { next(err); }
 });
 
-ticketsRouter.patch("/signals/:id/drop", async (req: Request, res: Response, next: NextFunction) => {
+ticketsRouter.patch("/signals/:id/notes", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const signal = await dropSignal(req.params.id, req.user!.id);
+    const { notes } = req.body as { notes: string | null };
+    const signal = await updateSignalNotes(req.params.id, req.user!.id, notes ?? null);
     res.json({ signal });
   } catch (err) { next(err); }
 });

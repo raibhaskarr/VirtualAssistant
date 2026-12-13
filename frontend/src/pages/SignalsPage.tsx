@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, clearToken, getStoredUser, type Signal } from "../api";
 
@@ -30,22 +30,73 @@ function SourceTag({ tag }: { tag: string }) {
   return <span className={`text-xs px-2 py-0.5 rounded font-medium ${colors[tag] ?? "bg-gray-100 text-gray-600"}`}>{tag}</span>;
 }
 
+function NotesEditor({ signal, onSaved }: { signal: Signal; onSaved: (notes: string | null) => void }) {
+  const [text, setText] = useState(signal.notes ?? "");
+  const [saving, setSaving] = useState(false);
+  const dirty = text !== (signal.notes ?? "");
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => { ref.current?.focus(); }, []);
+
+  async function save() {
+    setSaving(true);
+    try {
+      await api.updateSignalNotes(signal.id, text.trim() || null);
+      onSaved(text.trim() || null);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-medium text-gray-500 uppercase">Context / Notes</p>
+      <textarea
+        ref={ref}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={3}
+        placeholder="Add context, observations, or next steps…"
+        className="w-full text-sm text-gray-800 border border-gray-200 rounded-lg px-3 py-2 resize-none focus:outline-none focus:ring-1 focus:ring-blue-400 bg-white"
+      />
+      {dirty && (
+        <div className="flex gap-2">
+          <button
+            onClick={save}
+            disabled={saving}
+            className="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {saving ? "Saving…" : "Save"}
+          </button>
+          <button
+            onClick={() => setText(signal.notes ?? "")}
+            className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function SignalsPage() {
   const navigate = useNavigate();
   const user = getStoredUser();
   const [signals, setSignals] = useState<Signal[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [state, setState] = useState<"all" | "unreviewed" | "linked" | "dropped">("unreviewed");
+  const [ticketed, setTicketed] = useState<boolean | undefined>(undefined);
   const [source, setSource] = useState<"all" | "github" | "teams" | "email">("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [creatingTicket, setCreatingTicket] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
     api.listSignals({
-      state: state === "all" ? undefined : state,
+      ticketed,
       source: source === "all" ? undefined : source,
       from: dateFrom || undefined,
       to: dateTo || undefined,
@@ -54,7 +105,7 @@ export default function SignalsPage() {
       .then((r) => { setSignals(r.signals); setError(""); })
       .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(false));
-  }, [state, source, dateFrom, dateTo]);
+  }, [ticketed, source, dateFrom, dateTo]);
 
   function handleLogout() {
     clearToken();
@@ -65,6 +116,25 @@ export default function SignalsPage() {
     const ms = typeof s.metadata?.source === "string" ? s.metadata.source : null;
     return ms ?? s.entry?.tags.find((t) => ["github", "teams", "email"].includes(t)) ?? "unknown";
   };
+
+  async function createTicketFromSignal(sig: Signal) {
+    setCreatingTicket(sig.id);
+    try {
+      const summary = typeof sig.metadata?.summary === "string" ? sig.metadata.summary : "";
+      const ticket = await api.createTicket({
+        title: sig.topic,
+        body: summary || undefined,
+        issueType: "TASK",
+        priority: sig.urgency >= 0.7 ? "HIGH" : sig.urgency >= 0.4 ? "MEDIUM" : "LOW",
+      });
+      await api.attachSignalToTicket(sig.id, ticket.ticket.id);
+      setSignals((ss) => ss.map((s) => s.id === sig.id ? { ...s, ticketId: ticket.ticket.id } : s));
+    } catch (e) {
+      alert((e as Error).message);
+    } finally {
+      setCreatingTicket(null);
+    }
+  }
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -90,15 +160,19 @@ export default function SignalsPage() {
             </div>
           </div>
           <div className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap gap-3 items-center">
-            {/* Status */}
+            {/* Ticketed filter */}
             <div className="flex gap-1 bg-gray-100 rounded-lg p-1 text-sm">
-              {(["unreviewed", "linked", "dropped", "all"] as const).map((f) => (
+              {([
+                { label: "All", value: undefined },
+                { label: "With ticket", value: true },
+                { label: "No ticket", value: false },
+              ] as const).map((opt) => (
                 <button
-                  key={f}
-                  onClick={() => setState(f)}
-                  className={`px-3 py-1 rounded-md font-medium transition-colors ${state === f ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"}`}
+                  key={String(opt.value)}
+                  onClick={() => setTicketed(opt.value)}
+                  className={`px-3 py-1 rounded-md font-medium transition-colors ${ticketed === opt.value ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"}`}
                 >
-                  {f === "unreviewed" ? "Unreviewed" : f === "linked" ? "Ticketed" : f === "dropped" ? "Dropped" : "All"}
+                  {opt.label}
                 </button>
               ))}
             </div>
@@ -163,7 +237,8 @@ export default function SignalsPage() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-medium text-gray-900">{sig.topic}</span>
-                          {sig.ticketId && (<span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded font-medium">ticketed</span>)}
+                          {sig.ticketId && <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded font-medium">ticketed</span>}
+                          {sig.notes && <span className="text-xs bg-amber-50 text-amber-600 px-2 py-0.5 rounded">has notes</span>}
                         </div>
                         {summary && (
                           <p className="text-xs text-gray-500 mt-1 line-clamp-2 text-left">{summary}</p>
@@ -171,7 +246,9 @@ export default function SignalsPage() {
                       </div>
                       <div className="flex items-center gap-2 shrink-0 mt-0.5">
                         <ConfidenceBadge value={sig.confidence} />
-                        <span className="text-xs text-gray-400">{new Date(String(sig.metadata.messageDate ?? sig.metadata.mergedAt ?? sig.metadata.authorDate ?? sig.createdAt)).toLocaleDateString()}</span>
+                        <span className="text-xs text-gray-400">
+                          {new Date(String(sig.metadata.messageDate ?? sig.metadata.mergedAt ?? sig.metadata.authorDate ?? sig.createdAt)).toLocaleDateString()}
+                        </span>
                       </div>
                     </div>
                     <div className="flex items-center gap-3 mt-2">
@@ -184,13 +261,14 @@ export default function SignalsPage() {
                   </button>
 
                   {isOpen && (
-                    <div className="border-t border-gray-100 px-4 py-3 bg-gray-50 space-y-2">
+                    <div className="border-t border-gray-100 px-4 py-3 bg-gray-50 space-y-3">
                       {summary && (
-                        <>
-                          <p className="text-xs font-medium text-gray-500 uppercase">Summary</p>
+                        <div>
+                          <p className="text-xs font-medium text-gray-500 uppercase mb-1">Summary</p>
                           <p className="text-sm text-gray-800">{summary}</p>
-                        </>
+                        </div>
                       )}
+
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
                         {!!sig.metadata.repo && <span><span className="font-medium">Repo:</span> {String(sig.metadata.repo)}</span>}
                         {!!sig.metadata.author && <span><span className="font-medium">Author:</span> {String(sig.metadata.author)}</span>}
@@ -202,6 +280,7 @@ export default function SignalsPage() {
                         {!!sig.metadata.subject && <span><span className="font-medium">Subject:</span> {String(sig.metadata.subject)}</span>}
                         {!!sig.entry?.title && <span><span className="font-medium">Entry:</span> {sig.entry.title}</span>}
                       </div>
+
                       {!!(sig.metadata.prUrl ?? sig.metadata.url) && (
                         <div className="text-xs">
                           <a
@@ -214,19 +293,32 @@ export default function SignalsPage() {
                           </a>
                         </div>
                       )}
-                      {sig.entry?.tags.length ? (
-                        <div className="flex gap-1 flex-wrap">
-                          {sig.entry.tags.map((t) => (
-                            <span key={t} className="text-xs bg-blue-50 text-blue-600 px-2 py-0.5 rounded">{t}</span>
-                          ))}
-                        </div>
-                      ) : null}
-                      {!sig.dropped && !sig.ticketId && (
-                        <div className="flex gap-2 pt-1 border-t border-gray-100">
+
+                      <NotesEditor
+                        signal={sig}
+                        onSaved={(notes) => setSignals((ss) => ss.map((s) => s.id === sig.id ? { ...s, notes } : s))}
+                      />
+
+                      {!sig.ticketId && (
+                        <div className="pt-1 border-t border-gray-100">
                           <button
-                            onClick={async (e) => { e.stopPropagation(); await api.dropSignal(sig.id); setSignals(ss => ss.filter(s => s.id !== sig.id)); }}
-                            className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-100"
-                          >Drop</button>
+                            onClick={() => createTicketFromSignal(sig)}
+                            disabled={creatingTicket === sig.id}
+                            className="text-xs px-3 py-1.5 rounded-lg bg-gray-900 text-white hover:bg-gray-700 disabled:opacity-50"
+                          >
+                            {creatingTicket === sig.id ? "Creating…" : "Create ticket →"}
+                          </button>
+                        </div>
+                      )}
+
+                      {sig.ticketId && (
+                        <div className="pt-1 border-t border-gray-100">
+                          <Link
+                            to={`/tickets/${sig.ticketId}`}
+                            className="text-xs text-blue-600 hover:text-blue-800 hover:underline"
+                          >
+                            View ticket →
+                          </Link>
                         </div>
                       )}
                     </div>
