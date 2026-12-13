@@ -69,6 +69,54 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export type TicketStatus = "OPEN" | "IN_PROGRESS" | "IN_REVIEW" | "CLOSED";
+export type TicketPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+export type TicketIssueType = "BUG" | "FEATURE" | "ENHANCEMENT" | "TASK" | "CHORE";
+
+export interface TicketComment {
+  id: string;
+  ticketId: string;
+  author: string;
+  text: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface Ticket {
+  id: string;
+  number: number;
+  userId: string;
+  issueType: TicketIssueType;
+  status: TicketStatus;
+  priority: TicketPriority;
+  title: string;
+  body: string | null;
+  labels: string[];
+  milestone: string | null;
+  assigneeEmails: string[];
+  linkedPrUrl: string | null;
+  linkedBranch: string | null;
+  estimatePoints: number | null;
+  closedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  comments?: TicketComment[];
+}
+
+export interface TodoItem {
+  id: string;
+  userId: string;
+  title: string;
+  notes: string | null;
+  assigneeEmail: string | null;
+  dueDate: string | null;
+  done: boolean;
+  doneAt: string | null;
+  source: "MANUAL" | "STANDUP" | "AI";
+  standupDate: string | null;
+  createdAt: string;
+}
+
 export type AgentName = "claude-code" | "codex" | "gemini-cli";
 export type AgentTaskStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED";
 export type AgentRunStatus = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED";
@@ -129,4 +177,50 @@ export const api = {
   listAgentTasks: () => request<{ tasks: AgentTask[] }>("/agent/tasks"),
 
   getAgentTask: (id: string) => request<{ task: AgentTask }>(`/agent/tasks/${id}`),
+
+  listTickets: (filters?: { status?: TicketStatus; issueType?: TicketIssueType; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (filters?.status) params.set("status", filters.status);
+    if (filters?.issueType) params.set("issueType", filters.issueType);
+    if (filters?.limit) params.set("limit", String(filters.limit));
+    const qs = params.toString();
+    return request<{ tickets: Ticket[] }>(`/tickets${qs ? `?${qs}` : ""}`);
+  },
+
+  getTicket: (id: string) => request<{ ticket: Ticket }>(`/tickets/${id}`),
+
+  createTicket: (data: {
+    title: string;
+    body?: string;
+    issueType?: TicketIssueType;
+    priority?: TicketPriority;
+    labels?: string[];
+    assigneeEmails?: string[];
+  }) => request<{ ticket: Ticket }>("/tickets", { method: "POST", body: JSON.stringify(data) }),
+
+  updateTicket: (id: string, data: {
+    status?: TicketStatus;
+    priority?: TicketPriority;
+    body?: string | null;
+    labels?: string[];
+    assigneeEmails?: string[];
+    linkedPrUrl?: string | null;
+    linkedBranch?: string | null;
+  }) => request<{ ticket: Ticket }>(`/tickets/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+
+  addComment: (ticketId: string, text: string) =>
+    request<{ comment: TicketComment }>(`/tickets/${ticketId}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+
+  listTodos: (done?: boolean) => {
+    const qs = done !== undefined ? `?done=${done}` : "";
+    return request<{ todos: TodoItem[] }>(`/todos${qs}`);
+  },
+
+  createTodo: (data: { title: string; notes?: string; assigneeEmail?: string; dueDate?: string }) =>
+    request<{ todo: TodoItem }>("/todos", { method: "POST", body: JSON.stringify(data) }),
+
+  markTodoDone: (id: string) => request<{ todo: TodoItem }>(`/todos/${id}/done`, { method: "PATCH" }),
 };
