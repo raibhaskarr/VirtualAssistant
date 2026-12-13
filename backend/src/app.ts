@@ -12,6 +12,7 @@ import { entriesRouter } from "./modules/entries/entries.routes";
 import { healthRouter } from "./modules/health/health.routes";
 import { ticketsRouter } from "./modules/tickets/tickets.routes";
 import { githubWebhookRouter } from "./modules/webhooks/github.routes";
+import { deploymentsRouter } from "./modules/deployments/deployments.routes";
 
 export function createApp(): express.Express {
   const app = express();
@@ -30,6 +31,7 @@ export function createApp(): express.Express {
   app.use("/api", entriesRouter);
   app.use("/api", agentRouter);
   app.use("/api", ticketsRouter);
+  app.use("/api", deploymentsRouter);
 
   const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     if (err instanceof ZodError) {

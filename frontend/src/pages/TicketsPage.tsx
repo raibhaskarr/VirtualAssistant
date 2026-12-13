@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { api, getStoredUser, clearToken, type Ticket, type TicketComment, type TicketStatus, type TicketPriority, type TicketIssueType, type TodoItem } from "../api";
 import { useNavigate } from "react-router-dom";
+import { TRADESOCIO_REPOS, repoFromLabels, repoToLabel } from "../lib/repos";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -71,7 +72,7 @@ function Nav() {
       <div className="flex items-center gap-6">
         <span className="font-semibold text-gray-900">VA</span>
         <div className="flex gap-4 text-sm">
-          {[["Capture", "/"], ["Search", "/search"], ["Tickets", "/tickets"], ["Signals", "/signals"], ["Tasks", "/tasks"]].map(([label, href]) => (
+          {[["Capture", "/"], ["Search", "/search"], ["Tickets", "/tickets"], ["Signals", "/signals"], ["Tasks", "/tasks"], ["Deployments", "/deployments"]].map(([label, href]) => (
             <a
               key={href}
               href={href}
@@ -146,13 +147,25 @@ function TicketDetail({
   };
 
   const handleAssigneeChange = async (email: string) => {
-    const emails = email ? [email] : [];
-    await patch({ assigneeEmails: emails });
+    await patch({ assigneeEmails: email ? [email] : [] });
   };
 
   const handlePriorityChange = async (priority: TicketPriority) => {
     await patch({ priority });
   };
+
+  const handleRepoChange = async (repo: string) => {
+    const otherLabels = full.labels.filter((l) => !l.startsWith("repo:") && l !== "all-repos");
+    const newLabels = repo ? [...otherLabels, repoToLabel(repo)] : otherLabels;
+    await patch({ labels: newLabels });
+  };
+
+  const currentRepo = (() => {
+    const r = full.labels.find((l) => l.startsWith("repo:"));
+    if (r) return r.slice(5);
+    if (full.labels.includes("all-repos")) return "all";
+    return "";
+  })();
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -191,7 +204,7 @@ function TicketDetail({
         </div>
 
         <div className="overflow-y-auto flex-1 p-5 space-y-5">
-          {/* Editable fields row */}
+          {/* Editable fields */}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <p className="text-xs font-medium text-gray-500 mb-1">Assignee</p>
@@ -215,6 +228,20 @@ function TicketDetail({
               >
                 {(["LOW", "MEDIUM", "HIGH", "URGENT"] as TicketPriority[]).map((p) => (
                   <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+            </div>
+            <div className="col-span-2">
+              <p className="text-xs font-medium text-gray-500 mb-1">Repository</p>
+              <select
+                value={currentRepo}
+                onChange={(e) => handleRepoChange(e.target.value)}
+                className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-gray-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400"
+              >
+                <option value="">No repo</option>
+                <option value="all">All repos</option>
+                {TRADESOCIO_REPOS.map((r) => (
+                  <option key={r} value={r}>{r}</option>
                 ))}
               </select>
             </div>
@@ -301,6 +328,14 @@ function TicketDetail({
 
 // ── Ticket card ───────────────────────────────────────────────────────────────
 
+function RepoTag({ labels }: { labels: string[] }) {
+  const repo = repoFromLabels(labels);
+  if (!repo) return null;
+  return (
+    <span className="px-1.5 py-0.5 bg-indigo-50 text-indigo-600 rounded text-xs font-medium">{repo}</span>
+  );
+}
+
 function TicketCard({ ticket, onClick }: { ticket: Ticket; onClick: () => void }) {
   return (
     <div
@@ -309,12 +344,10 @@ function TicketCard({ ticket, onClick }: { ticket: Ticket; onClick: () => void }
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center gap-2 mb-1 flex-wrap">
             <span className="text-gray-400 text-xs font-mono">#{ticket.number}</span>
             <span className="text-sm">{TYPE_EMOJI[ticket.issueType]}</span>
-            {ticket.labels.slice(0, 2).map((l) => (
-              <span key={l} className="px-1.5 py-0.5 bg-gray-100 rounded text-xs text-gray-500">{l}</span>
-            ))}
+            <RepoTag labels={ticket.labels} />
           </div>
           <p className="font-medium text-gray-900 truncate">{ticket.title}</p>
           {ticket.body && (
@@ -341,7 +374,7 @@ function TicketCard({ ticket, onClick }: { ticket: Ticket; onClick: () => void }
 
 function CreateForm({ onCreated }: { onCreated: (t: Ticket) => void }) {
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ title: "", body: "", issueType: "TASK" as TicketIssueType, priority: "MEDIUM" as TicketPriority, labels: "", assigneeEmail: "" });
+  const [form, setForm] = useState({ title: "", body: "", issueType: "TASK" as TicketIssueType, priority: "MEDIUM" as TicketPriority, repo: "", assigneeEmail: "" });
   const [users, setUsers] = useState<{ email: string; name: string | null }[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -355,16 +388,17 @@ function CreateForm({ onCreated }: { onCreated: (t: Ticket) => void }) {
     setSubmitting(true);
     setError("");
     try {
+      const labels = form.repo ? [repoToLabel(form.repo)] : [];
       const { ticket } = await api.createTicket({
         title: form.title.trim(),
         body: form.body.trim() || undefined,
         issueType: form.issueType,
         priority: form.priority,
-        labels: form.labels ? form.labels.split(",").map((l) => l.trim()).filter(Boolean) : [],
+        labels,
         assigneeEmails: form.assigneeEmail ? [form.assigneeEmail] : [],
       });
       onCreated(ticket);
-      setForm({ title: "", body: "", issueType: "TASK", priority: "MEDIUM", labels: "", assigneeEmail: "" });
+      setForm({ title: "", body: "", issueType: "TASK", priority: "MEDIUM", repo: "", assigneeEmail: "" });
       setOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create ticket.");
@@ -430,25 +464,35 @@ function CreateForm({ onCreated }: { onCreated: (t: Ticket) => void }) {
           </select>
         </div>
       </div>
-      <div>
-        <label className="block text-xs text-gray-500 mb-1">Assign to</label>
-        <select
-          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400 bg-white"
-          value={form.assigneeEmail}
-          onChange={(e) => setForm((f) => ({ ...f, assigneeEmail: e.target.value }))}
-        >
-          <option value="">Unassigned</option>
-          {users.map((u) => (
-            <option key={u.email} value={u.email}>{u.name ?? u.email}</option>
-          ))}
-        </select>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="block text-xs text-gray-500 mb-1">Assign to</label>
+          <select
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400 bg-white"
+            value={form.assigneeEmail}
+            onChange={(e) => setForm((f) => ({ ...f, assigneeEmail: e.target.value }))}
+          >
+            <option value="">Unassigned</option>
+            {users.map((u) => (
+              <option key={u.email} value={u.email}>{u.name ?? u.email}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs text-gray-500 mb-1">Repository</label>
+          <select
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400 bg-white"
+            value={form.repo}
+            onChange={(e) => setForm((f) => ({ ...f, repo: e.target.value }))}
+          >
+            <option value="">No repo</option>
+            <option value="all">All repos</option>
+            {TRADESOCIO_REPOS.map((r) => (
+              <option key={r} value={r}>{r}</option>
+            ))}
+          </select>
+        </div>
       </div>
-      <input
-        className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400"
-        placeholder="Labels (comma-separated)"
-        value={form.labels}
-        onChange={(e) => setForm((f) => ({ ...f, labels: e.target.value }))}
-      />
       {error && <p className="text-xs text-red-600">{error}</p>}
       <div className="flex gap-2">
         <button

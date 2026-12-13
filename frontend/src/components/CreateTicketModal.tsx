@@ -1,14 +1,6 @@
 import { useState, useEffect } from "react";
 import { api, type Signal, type TicketIssueType, type TicketPriority } from "../api";
-
-const TRADESOCIO_REPOS = [
-  "AppMonitor", "BrunoAPI", "BrunoAdminAPI", "BrunoEngineShared",
-  "CommonLibraryLinux", "CommonLibraryWindows", "E2ETesting",
-  "EH-API", "EH-AdminPanel", "ExecutionHub", "FeedHealthMonitor",
-  "MT4API", "MT5Feeder", "MT5Gateway", "ORMSV2", "ORMSV2-Admin",
-  "OZFeeder", "OZGateway", "RedisFeeder", "VirtualDealer",
-  "GlobalRHMService", "ObservabilityTicketBot", "StressRunner",
-];
+import { TRADESOCIO_REPOS, repoToLabel } from "../lib/repos";
 
 interface Props {
   signal: Signal;
@@ -40,7 +32,7 @@ export default function CreateTicketModal({ signal, onCreated, onClose }: Props)
     setSaving(true);
     setError("");
     try {
-      const labels: string[] = repo === "all" ? ["all-repos"] : [`repo:${repo}`];
+      const labels: string[] = [repoToLabel(repo)];
       const result = await api.createTicket({
         title: title.trim(),
         body: summary || undefined,

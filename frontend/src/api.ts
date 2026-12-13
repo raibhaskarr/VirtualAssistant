@@ -131,6 +131,17 @@ export interface TodoItem {
   createdAt: string;
 }
 
+export interface DeploymentRecord {
+  repo: string;
+  environment: string;
+  ref: string;
+  sha: string;
+  status: string;
+  environmentUrl: string | null;
+  deployedAt: string;
+  deployedBy: string;
+}
+
 export type AgentName = "claude-code" | "codex" | "gemini-cli";
 export type AgentTaskStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED";
 export type AgentRunStatus = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED";
@@ -171,6 +182,8 @@ export const api = {
     }),
 
   listUsers: () => request<{ users: Pick<User, "id" | "email" | "name" | "role">[] }>("/users"),
+
+  listDeployments: () => request<{ deployments: DeploymentRecord[] }>("/deployments"),
 
   captureEntry: (data: { text: string; title?: string; source: Entry["source"]; tags?: string[] }) =>
     request<{ entry: Entry }>("/entries", {
