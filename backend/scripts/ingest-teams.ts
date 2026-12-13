@@ -540,10 +540,12 @@ function chatAllowed(topic: string | undefined): boolean {
 async function ingestChats(userId: string, knownIds: Set<string>): Promise<number> {
   let total = 0;
 
-  const chats = await graphPageAll<GhChat>("/me/chats?$expand=members");
+  const chats = await graphPageAll<GhChat>(
+    `/me/chats?$expand=members&$filter=lastMessageDateTime gt ${sinceDate.toISOString()}&$orderby=lastMessageDateTime desc`
+  );
   const groupChats = chats.filter((c) => c.chatType === "group");
   const allowed = groupChats.filter((c) => chatAllowed(c.topic));
-  console.log(`\nChats: ${chats.length} total → ${groupChats.length} group → ${allowed.length} allowlisted`);
+  console.log(`\nChats: ${chats.length} recently active → ${groupChats.length} group → ${allowed.length} allowlisted`);
 
   for (const chat of allowed) {
     const chatLabel = chat.topic!;
