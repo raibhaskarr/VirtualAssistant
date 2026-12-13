@@ -144,8 +144,8 @@ export default function SignalsPage() {
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
                         {!!sig.metadata.repo && <span><span className="font-medium">Repo:</span> {String(sig.metadata.repo)}</span>}
                         {!!sig.metadata.author && <span><span className="font-medium">Author:</span> {String(sig.metadata.author)}</span>}
-                        {!!(sig.metadata.mergedAt ?? sig.metadata.authorDate) && (
-                          <span><span className="font-medium">Date:</span> {new Date(String(sig.metadata.mergedAt ?? sig.metadata.authorDate)).toLocaleDateString()}</span>
+                        {!!(sig.metadata.mergedAt ?? sig.metadata.authorDate ?? sig.metadata.messageDate) && (
+                          <span><span className="font-medium">Date:</span> {new Date(String(sig.metadata.mergedAt ?? sig.metadata.authorDate ?? sig.metadata.messageDate)).toLocaleDateString()}</span>
                         )}
                         {!!sig.metadata.chatLabel && <span><span className="font-medium">Chat:</span> {String(sig.metadata.chatLabel)}</span>}
                         {!!sig.metadata.from && <span><span className="font-medium">From:</span> {String(sig.metadata.from)}</span>}

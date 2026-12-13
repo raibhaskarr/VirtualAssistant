@@ -186,9 +186,10 @@ async function main() {
         if (entryMeta.author)      richMeta.author      = entryMeta.author;
         if (entryMeta.authorDate)  richMeta.authorDate  = entryMeta.authorDate;
         if (entryMeta.mergedAt)    richMeta.mergedAt    = entryMeta.mergedAt;
-        // Teams: chatLabel is the human-readable chat/channel name
+        // Teams: chatLabel is the human-readable chat/channel name; messageDate is the actual chat timestamp
         if (entryMeta.chatLabel)   richMeta.chatLabel   = entryMeta.chatLabel;
         if (entryMeta.chatType)    richMeta.chatType    = entryMeta.chatType;
+        if (entryMeta.messageDate) richMeta.messageDate = entryMeta.messageDate;
         // Email: subject and from are in metadata
         if (entryMeta.subject)     richMeta.subject     = entryMeta.subject;
         if (entryMeta.from)        richMeta.from        = entryMeta.from;

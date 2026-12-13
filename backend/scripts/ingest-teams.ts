@@ -517,8 +517,6 @@ async function ingestTeamChannels(userId: string, knownIds: Set<string>): Promis
 // skipped entirely (meeting transcripts are handled by ingest-meeting-transcripts.ts).
 
 const CHAT_ALLOWLIST = [
-  "ORMS-V2",
-  "ORMS -V1",
   "GOM/Investec Web/API dev",
   "Investec / Tradesocio Support Chat",
   "Investec - Bongani",
