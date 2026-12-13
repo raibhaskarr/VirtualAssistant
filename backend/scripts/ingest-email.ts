@@ -237,87 +237,84 @@ async function main() {
       folderPath = `/me/mailFolders/${found.id}/messages`;
     }
 
-    // Fetch in 2-month windows to avoid Graph 504 on large inboxes.
+    // Fetch and process in 1-month windows to bound peak memory usage.
+    // Each window's messages are processed and discarded before the next is fetched.
     // $orderby is intentionally omitted — it causes server-side sort timeouts on large folders.
-    const messages: EmailMessage[] = [];
     const windowEnd = new Date();
     let windowStart = new Date(sinceDate);
+    let ingested = 0;
+    let skipped = 0;
+
     while (windowStart < windowEnd) {
       const nextStart = new Date(windowStart);
-      nextStart.setMonth(nextStart.getMonth() + 2);
+      nextStart.setMonth(nextStart.getMonth() + 1);
       const rangeEnd = nextStart < windowEnd ? nextStart : windowEnd;
       const rangeFilter = `receivedDateTime ge ${windowStart.toISOString()} and receivedDateTime lt ${rangeEnd.toISOString()}`;
       const batch = await graphPageAll<EmailMessage>(
         `${folderPath}?$filter=${encodeURIComponent(rangeFilter)}&$select=${EMAIL_SELECT}&$top=50`
       );
-      console.log(`  [${windowStart.toISOString().slice(0,7)}→${rangeEnd.toISOString().slice(0,7)}] ${batch.length} messages`);
-      messages.push(...batch);
+      const windowLabel = `${windowStart.toISOString().slice(0,7)}→${rangeEnd.toISOString().slice(0,7)}`;
+      const conversations = groupByConversation(batch);
+      console.log(`  [${windowLabel}] ${batch.length} messages → ${conversations.size} conversations`);
+
+      for (const [convId, msgs] of conversations) {
+        // Dedup — skips threads already ingested or seen in a prior window this run
+        if (knownIds.has(convId)) { stats.skipped.dedup++; skipped++; continue; }
+
+        // Filter — use first (or most representative) message for header/subject checks
+        const first = msgs[0];
+        const filterResult = await filterEmail(first, { aiFilter });
+
+        if (filterResult.action === "skip") {
+          logSkip(filterResult.layer);
+          skipped++;
+          if (dryRun) console.log(`  [skip:${filterResult.layer}] ${first.subject?.slice(0, 70)}`);
+          continue;
+        }
+
+        const folderLabel = folderName.charAt(0).toUpperCase() + folderName.slice(1);
+        const text = formatThread(msgs, folderLabel);
+        const sanitized = await sanitize(text, first.subject ?? convId);
+
+        const subject = first.subject ?? "(no subject)";
+        const fromAddr = first.from?.emailAddress?.address ?? "unknown";
+        const tags = ["email", folderName.toLowerCase()];
+
+        if (dryRun) {
+          console.log(`  [keep] ${subject.slice(0, 70)} — ${fromAddr}`);
+          knownIds.add(convId);
+          ingested++;
+          continue;
+        }
+
+        try {
+          await captureEntry({
+            text: sanitized,
+            title: subject,
+            source: "API",
+            tags,
+            metadata: {
+              conversationId: convId,
+              subject,
+              from: fromAddr,
+              folder: folderName,
+              messageDate: first.receivedDateTime,
+              messageCount: msgs.length,
+            },
+            userId: user.id,
+          });
+          knownIds.add(convId);
+          ingested++;
+          process.stdout.write(".");
+        } catch (err) {
+          console.warn(`\n  [error] ${subject.slice(0, 50)}: ${(err as Error).message}`);
+        }
+
+        await sleep(delayMs);
+      }
+
       windowStart = nextStart;
       if (windowStart < windowEnd) await sleep(delayMs);
-    }
-
-    console.log(`  Fetched ${messages.length} messages total`);
-
-    const conversations = groupByConversation(messages);
-    console.log(`  Grouped into ${conversations.size} conversations`);
-
-    let ingested = 0;
-    let skipped = 0;
-
-    for (const [convId, msgs] of conversations) {
-      // Dedup
-      if (knownIds.has(convId)) { stats.skipped.dedup++; skipped++; continue; }
-
-      // Filter — use first (or most representative) message for header/subject checks
-      const first = msgs[0];
-      const filterResult = await filterEmail(first, { aiFilter });
-
-      if (filterResult.action === "skip") {
-        logSkip(filterResult.layer);
-        skipped++;
-        if (dryRun) console.log(`  [skip:${filterResult.layer}] ${first.subject?.slice(0, 70)}`);
-        continue;
-      }
-
-      const folderLabel = folderName.charAt(0).toUpperCase() + folderName.slice(1);
-      const text = formatThread(msgs, folderLabel);
-      const sanitized = await sanitize(text, first.subject ?? convId);
-
-      const subject = first.subject ?? "(no subject)";
-      const fromAddr = first.from?.emailAddress?.address ?? "unknown";
-      const tags = ["email", folderName.toLowerCase()];
-
-      if (dryRun) {
-        console.log(`  [keep] ${subject.slice(0, 70)} — ${fromAddr}`);
-        knownIds.add(convId);
-        ingested++;
-        continue;
-      }
-
-      try {
-        await captureEntry({
-          text: sanitized,
-          title: subject,
-          source: "API",
-          tags,
-          metadata: {
-            conversationId: convId,
-            subject,
-            from: fromAddr,
-            folder: folderName,
-            messageDate: first.receivedDateTime,
-            messageCount: msgs.length,
-          },
-          userId: user.id,
-        });
-        knownIds.add(convId);
-        ingested++;
-        process.stdout.write(".");
-      } catch (err) {
-        console.warn(`\n  [error] ${subject.slice(0, 50)}: ${(err as Error).message}`);
-      }
-
-      await sleep(delayMs);
     }
 
     console.log(`\n  ${ingested} ingested, ${skipped} skipped`);
