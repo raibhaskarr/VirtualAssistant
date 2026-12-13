@@ -185,6 +185,8 @@ async function main() {
         if (entryMeta.subject)     richMeta.subject     = entryMeta.subject;
         if (entryMeta.from)        richMeta.from        = entryMeta.from;
 
+        // GitHub signals are already-shipped code — mark processed immediately (history only, no ticket needed)
+        const isGithub = entrySource === "github";
         await prisma.signal.create({
           data: {
             userId: user.id,
@@ -192,6 +194,7 @@ async function main() {
             topic: sig.topic,
             confidence: sig.confidence,
             urgency: sig.urgency,
+            processed: isGithub,
             metadata: richMeta as never,
           },
         });
