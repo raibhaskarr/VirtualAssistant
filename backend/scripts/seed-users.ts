@@ -19,6 +19,10 @@ const HUMANS: Array<{ email: string; name: string }> = [
   { email: "krishankumar@tradesocio.com",      name: "Krishan Kumar Jha" },
   { email: "nikhil.bhalla@tradesocio.com",     name: "Nikhil Bhalla" },
   { email: "harshit.garg@tradesocio.com",      name: "Harshit Garg" },
+  { email: "namo@tradesocio.com",              name: "Namo" },
+  { email: "weinam@tradesocio.com",            name: "Wei Nam" },
+  { email: "vankatesh@tradesocio.com",         name: "Venkatesh" },
+  { email: "krishna@tradesocio.com",           name: "Krishna Rai" },
 ];
 
 const AGENTS: Array<{ email: string; name: string; agentType: string }> = [
