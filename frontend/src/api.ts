@@ -237,9 +237,12 @@ export const api = {
 
   markTodoDone: (id: string) => request<{ todo: TodoItem }>(`/todos/${id}/done`, { method: "PATCH" }),
 
-  listSignals: (params?: { processed?: boolean; limit?: number }) => {
+  listSignals: (params?: { processed?: boolean; source?: string; from?: string; to?: string; limit?: number }) => {
     const p = new URLSearchParams();
     if (params?.processed !== undefined) p.set("processed", String(params.processed));
+    if (params?.source && params.source !== "all") p.set("source", params.source);
+    if (params?.from) p.set("from", params.from);
+    if (params?.to) p.set("to", params.to);
     if (params?.limit) p.set("limit", String(params.limit));
     const qs = p.toString();
     return request<{ signals: Signal[] }>(`/signals${qs ? `?${qs}` : ""}`);

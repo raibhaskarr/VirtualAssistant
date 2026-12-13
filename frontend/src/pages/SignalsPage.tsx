@@ -36,24 +36,36 @@ export default function SignalsPage() {
   const [signals, setSignals] = useState<Signal[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [filter, setFilter] = useState<"all" | "unprocessed" | "processed">("all");
+  const [status, setStatus] = useState<"all" | "unprocessed" | "processed">("all");
+  const [source, setSource] = useState<"all" | "github" | "teams" | "email">("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
-    const processed = filter === "all" ? undefined : filter === "processed";
-    api.listSignals({ processed, limit: 500 })
+    const processed = status === "all" ? undefined : status === "processed";
+    api.listSignals({
+      processed,
+      source: source === "all" ? undefined : source,
+      from: dateFrom || undefined,
+      to: dateTo || undefined,
+      limit: 500,
+    })
       .then((r) => { setSignals(r.signals); setError(""); })
       .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(false));
-  }, [filter]);
+  }, [status, source, dateFrom, dateTo]);
 
   function handleLogout() {
     clearToken();
     navigate("/login", { replace: true });
   }
 
-  const sourceTag = (s: Signal) => s.entry?.tags.find((t) => ["github", "teams", "email"].includes(t)) ?? "unknown";
+  const sourceTag = (s: Signal) => {
+    const ms = typeof s.metadata?.source === "string" ? s.metadata.source : null;
+    return ms ?? s.entry?.tags.find((t) => ["github", "teams", "email"].includes(t)) ?? "unknown";
+  };
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -71,21 +83,62 @@ export default function SignalsPage() {
       </nav>
 
       <div className="max-w-4xl mx-auto px-4 py-8">
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h1 className="text-xl font-semibold text-gray-900">Signals</h1>
-            <p className="text-sm text-gray-500 mt-0.5">{signals.length} signals detected from your knowledge base</p>
+        <div className="mb-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h1 className="text-xl font-semibold text-gray-900">Signals</h1>
+              <p className="text-sm text-gray-500 mt-0.5">{signals.length} signals</p>
+            </div>
           </div>
-          <div className="flex gap-1 bg-gray-100 rounded-lg p-1 text-sm">
-            {(["all", "unprocessed", "processed"] as const).map((f) => (
-              <button
-                key={f}
-                onClick={() => setFilter(f)}
-                className={`px-3 py-1.5 rounded-md font-medium transition-colors ${filter === f ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"}`}
-              >
-                {f === "all" ? "All" : f === "unprocessed" ? "Active" : "Processed"}
-              </button>
-            ))}
+          <div className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap gap-3 items-center">
+            {/* Status */}
+            <div className="flex gap-1 bg-gray-100 rounded-lg p-1 text-sm">
+              {(["all", "unprocessed", "processed"] as const).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setStatus(f)}
+                  className={`px-3 py-1 rounded-md font-medium transition-colors ${status === f ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"}`}
+                >
+                  {f === "all" ? "All" : f === "unprocessed" ? "Active" : "Processed"}
+                </button>
+              ))}
+            </div>
+            <div className="w-px h-5 bg-gray-200" />
+            {/* Source */}
+            <div className="flex gap-1 bg-gray-100 rounded-lg p-1 text-sm">
+              {(["all", "teams", "email", "github"] as const).map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setSource(s)}
+                  className={`px-3 py-1 rounded-md font-medium transition-colors ${source === s ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"}`}
+                >
+                  {s === "all" ? "All sources" : s}
+                </button>
+              ))}
+            </div>
+            <div className="w-px h-5 bg-gray-200" />
+            {/* Date range */}
+            <div className="flex items-center gap-2 text-sm">
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="border border-gray-200 rounded-lg px-2 py-1 text-gray-700 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
+              />
+              <span className="text-gray-400">→</span>
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="border border-gray-200 rounded-lg px-2 py-1 text-gray-700 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
+              />
+              {(dateFrom || dateTo) && (
+                <button
+                  onClick={() => { setDateFrom(""); setDateTo(""); }}
+                  className="text-xs text-gray-400 hover:text-gray-600"
+                >✕</button>
+              )}
+            </div>
           </div>
         </div>
 

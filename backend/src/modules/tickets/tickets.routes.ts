@@ -119,7 +119,10 @@ ticketsRouter.get("/signals", async (req: Request, res: Response, next: NextFunc
   try {
     const processed = req.query.processed === "true" ? true : req.query.processed === "false" ? false : undefined;
     const limit = req.query.limit ? Math.min(Number(req.query.limit), 500) : 200;
-    const signals = await listSignals({ userId: req.user!.id, processed, limit });
+    const source = typeof req.query.source === "string" && req.query.source !== "all" ? req.query.source : undefined;
+    const from = typeof req.query.from === "string" && req.query.from ? new Date(req.query.from) : undefined;
+    const to = typeof req.query.to === "string" && req.query.to ? new Date(req.query.to + "T23:59:59Z") : undefined;
+    const signals = await listSignals({ userId: req.user!.id, processed, source, from, to, limit });
     res.json({ signals });
   } catch (err) {
     next(err);

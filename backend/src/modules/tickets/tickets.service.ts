@@ -131,6 +131,9 @@ export async function linkSignalToTicket(ticketId: string, signalId: string) {
 export interface ListSignalsInput {
   userId: string;
   processed?: boolean;
+  source?: string;
+  from?: Date;
+  to?: Date;
   limit?: number;
 }
 
@@ -139,6 +142,13 @@ export async function listSignals(input: ListSignalsInput): Promise<(Signal & { 
     where: {
       userId: input.userId,
       ...(input.processed !== undefined ? { processed: input.processed } : {}),
+      ...(input.source ? { metadata: { path: ["source"], equals: input.source } } : {}),
+      ...(input.from || input.to ? {
+        createdAt: {
+          ...(input.from ? { gte: input.from } : {}),
+          ...(input.to ? { lte: input.to } : {}),
+        },
+      } : {}),
     },
     orderBy: [{ createdAt: "desc" }],
     take: input.limit ?? 200,
