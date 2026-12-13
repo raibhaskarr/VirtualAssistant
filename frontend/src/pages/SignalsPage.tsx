@@ -143,11 +143,27 @@ export default function SignalsPage() {
                       )}
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
                         {!!sig.metadata.repo && <span><span className="font-medium">Repo:</span> {String(sig.metadata.repo)}</span>}
+                        {!!sig.metadata.author && <span><span className="font-medium">Author:</span> {String(sig.metadata.author)}</span>}
+                        {!!(sig.metadata.mergedAt ?? sig.metadata.authorDate) && (
+                          <span><span className="font-medium">Date:</span> {new Date(String(sig.metadata.mergedAt ?? sig.metadata.authorDate)).toLocaleDateString()}</span>
+                        )}
                         {!!sig.metadata.chatLabel && <span><span className="font-medium">Chat:</span> {String(sig.metadata.chatLabel)}</span>}
                         {!!sig.metadata.from && <span><span className="font-medium">From:</span> {String(sig.metadata.from)}</span>}
                         {!!sig.metadata.subject && <span><span className="font-medium">Subject:</span> {String(sig.metadata.subject)}</span>}
                         {!!sig.entry?.title && <span><span className="font-medium">Entry:</span> {sig.entry.title}</span>}
                       </div>
+                      {!!(sig.metadata.prUrl ?? sig.metadata.url) && (
+                        <div className="text-xs">
+                          <a
+                            href={String(sig.metadata.prUrl ?? sig.metadata.url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-blue-500 hover:text-blue-700 hover:underline"
+                          >
+                            {sig.metadata.prUrl ? `View PR #${String(sig.metadata.prNumber ?? "")}` : `View commit ${String(sig.metadata.sha ?? "").slice(0, 7)}`} →
+                          </a>
+                        </div>
+                      )}
                       {sig.entry?.tags.length ? (
                         <div className="flex gap-1 flex-wrap">
                           {sig.entry.tags.map((t) => (

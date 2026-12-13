@@ -128,7 +128,7 @@ async function main() {
     },
     orderBy: { createdAt: "asc" },
     take: limitEntries,
-    select: { id: true, text: true, title: true, tags: true, source: true, createdAt: true },
+    select: { id: true, text: true, title: true, tags: true, source: true, createdAt: true, metadata: true },
   });
 
   console.log(`Entries to process: ${entries.length}`);
@@ -179,6 +179,13 @@ async function main() {
         // GitHub: repo is in metadata; pr/author details are in entry text
         if (entryMeta.repo)        richMeta.repo        = entryMeta.repo;
         if (entryMeta.githubEvent) richMeta.githubEvent = entryMeta.githubEvent;
+        if (entryMeta.sha)         richMeta.sha         = entryMeta.sha;
+        if (entryMeta.url)         richMeta.url         = entryMeta.url;
+        if (entryMeta.prNumber)    richMeta.prNumber    = entryMeta.prNumber;
+        if (entryMeta.prUrl)       richMeta.prUrl       = entryMeta.prUrl;
+        if (entryMeta.author)      richMeta.author      = entryMeta.author;
+        if (entryMeta.authorDate)  richMeta.authorDate  = entryMeta.authorDate;
+        if (entryMeta.mergedAt)    richMeta.mergedAt    = entryMeta.mergedAt;
         // Teams: chatLabel is the human-readable chat/channel name
         if (entryMeta.chatLabel)   richMeta.chatLabel   = entryMeta.chatLabel;
         if (entryMeta.chatType)    richMeta.chatType    = entryMeta.chatType;

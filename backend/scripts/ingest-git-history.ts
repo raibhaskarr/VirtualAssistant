@@ -104,6 +104,24 @@ interface GhCommit {
   html_url: string;
 }
 
+interface GhPR {
+  number: number;
+  title: string;
+  body: string | null;
+  html_url: string;
+  user: { login: string };
+  merged_at: string | null;
+  base: { ref: string };
+  requested_reviewers: { login: string }[];
+}
+
+interface GhPRFile {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
+
 async function listOrgRepos(org: string): Promise<GhRepo[]> {
   const repos: GhRepo[] = [];
   let page = 1;
@@ -147,6 +165,88 @@ async function listRepoCommits(
     await sleep(delayMs);
   }
   return commits;
+}
+
+async function listRepoPRs(repoFullName: string, since: Date): Promise<GhPR[]> {
+  const prs: GhPR[] = [];
+  let page = 1;
+  while (true) {
+    const url = `${BASE}/repos/${repoFullName}/pulls?state=closed&per_page=100&page=${page}&sort=updated&direction=desc`;
+    let batch: GhPR[];
+    try { batch = await ghFetch<GhPR[]>(url); } catch { break; }
+    if (batch.length === 0) break;
+    const relevant = batch.filter(pr => pr.merged_at && new Date(pr.merged_at) >= since);
+    prs.push(...relevant);
+    if (relevant.length < batch.length) break;
+    if (batch.length < 100) break;
+    page++;
+    await sleep(delayMs);
+  }
+  return prs;
+}
+
+async function listPRFiles(repoFullName: string, prNumber: number): Promise<GhPRFile[]> {
+  try {
+    const url = `${BASE}/repos/${repoFullName}/pulls/${prNumber}/files?per_page=100`;
+    return await ghFetch<GhPRFile[]>(url);
+  } catch { return []; }
+}
+
+async function fetchKnownPRNumbers(userId: string, repoFullName: string): Promise<Set<number>> {
+  const existing = await prisma.entry.findMany({
+    where: { userId, tags: { has: "pr" } },
+    select: { metadata: true },
+  });
+  const set = new Set<number>();
+  for (const e of existing) {
+    const m = e.metadata as Record<string, unknown> | null;
+    if (m && m["repo"] === repoFullName && typeof m["prNumber"] === "number") {
+      set.add(m["prNumber"]);
+    }
+  }
+  return set;
+}
+
+function buildPREntry(
+  pr: GhPR,
+  files: GhPRFile[],
+  repoFullName: string,
+): { text: string; title: string; tags: string[]; metadata: Record<string, unknown> } {
+  const repoShort = repoFullName.split("/")[1] ?? repoFullName;
+  const mergedAt = pr.merged_at ? new Date(pr.merged_at).toISOString().slice(0, 10) : "unknown";
+  const reviewers = pr.requested_reviewers.map(r => r.login).join(", ") || "none";
+
+  const filesSummary = files
+    .slice(0, 30)
+    .map(f => `  ${f.status === "added" ? "+" : f.status === "removed" ? "-" : "~"} ${f.filename} (+${f.additions}/-${f.deletions})`)
+    .join("\n");
+  const moreFiles = files.length > 30 ? `\n  ...and ${files.length - 30} more files` : "";
+  const body = pr.body ? pr.body.slice(0, 2000).trim() : "";
+
+  const lines = [
+    `PR #${pr.number}: ${pr.title}`,
+    `Repo: ${repoFullName} | Author: ${pr.user.login} | Merged: ${mergedAt} | Base: ${pr.base.ref}`,
+    `Reviewers: ${reviewers}`,
+  ];
+  if (body) lines.push(`\nDescription:\n${body}`);
+  if (filesSummary) lines.push(`\nFiles changed (${files.length}):\n${filesSummary}${moreFiles}`);
+
+  return {
+    title: `PR #${pr.number}: ${pr.title} — ${repoShort}`,
+    text: lines.join("\n"),
+    tags: ["github", "pr", repoShort],
+    metadata: {
+      githubEvent: "pull_request",
+      prNumber: pr.number,
+      prUrl: pr.html_url,
+      repo: repoFullName,
+      author: pr.user.login,
+      mergedAt: pr.merged_at,
+      baseBranch: pr.base.ref,
+      reviewers: pr.requested_reviewers.map(r => r.login),
+      filesChanged: files.map(f => ({ name: f.filename, status: f.status, additions: f.additions, deletions: f.deletions })),
+    },
+  };
 }
 
 // ── Deduplication ────────────────────────────────────────────────────────────
@@ -314,6 +414,32 @@ async function main() {
     console.log(`\n  ${ingested} ingested, ${skipped} already existed (${commits.length} total)`);
     totalIngested += ingested;
     totalSkipped += skipped;
+
+    // ── PRs ─────────────────────────────────────────────────────────────
+    const prs = await listRepoPRs(repo.full_name, sinceDate);
+    if (prs.length > 0) {
+      const knownPRs = await fetchKnownPRNumbers(user.id, repo.full_name);
+      let prIngested = 0;
+      for (const pr of prs) {
+        if (knownPRs.has(pr.number)) continue;
+        const files = await listPRFiles(repo.full_name, pr.number);
+        await sleep(delayMs);
+        const prEntry = buildPREntry(pr, files, repo.full_name);
+        if (dryRun) { console.log(`  [pr dry] ${prEntry.title}`); prIngested++; continue; }
+        try {
+          await captureEntry({
+            text: prEntry.text, title: prEntry.title, source: "API",
+            tags: prEntry.tags, metadata: prEntry.metadata, userId: user.id,
+          });
+          prIngested++;
+          process.stdout.write("P");
+        } catch (err) {
+          console.warn(`\n  [pr error] #${pr.number}: ${(err as Error).message}`);
+        }
+        await sleep(delayMs);
+      }
+      if (prIngested > 0) console.log(`\n  ${prIngested} PRs ingested`);
+    }
   }
 
   console.log(`\n${"═".repeat(50)}`);
