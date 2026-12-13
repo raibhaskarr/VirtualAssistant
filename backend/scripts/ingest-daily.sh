@@ -30,7 +30,7 @@ echo "── Teams group chats ──"
 $NODE scripts/ingest-teams.ts --since "$SINCE" --skip-channels && echo "Teams done." || echo "Teams failed."
 
 echo ""
-echo "── Git commits ──"
+echo "── Git commits + PRs ──"
 $NODE scripts/ingest-git-history.ts --org TradesocioSG --org raibhaskarr --since "$SINCE" && echo "Git done." || echo "Git failed."
 
 echo ""
