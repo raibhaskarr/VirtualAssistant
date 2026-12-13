@@ -140,7 +140,7 @@ export async function listSignals(input: ListSignalsInput): Promise<(Signal & { 
       userId: input.userId,
       ...(input.processed !== undefined ? { processed: input.processed } : {}),
     },
-    orderBy: [{ urgency: "desc" }, { confidence: "desc" }, { createdAt: "desc" }],
+    orderBy: [{ createdAt: "desc" }],
     take: input.limit ?? 200,
     include: { entry: { select: { tags: true, createdAt: true, title: true } } },
   });
