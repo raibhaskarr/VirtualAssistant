@@ -1,9 +1,49 @@
 import crypto from "crypto";
 import express, { Router, type Request, type Response } from "express";
+import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "../../config/prisma";
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { captureEntry } from "../entries/entries.service";
+
+const anthropic = new Anthropic({ apiKey: process.env["ANTHROPIC_API_KEY"] });
+
+async function extractAndSaveSignals(entryId: string, userId: string, text: string, source: string) {
+  const truncated = text.length > 4000 ? text.slice(0, 4000) + "\n[truncated]" : text;
+  let raw: string;
+  try {
+    const response = await anthropic.messages.create({
+      model: "claude-haiku-4-5-20251001",
+      max_tokens: 512,
+      system: `Extract work signals from GitHub activity at a fintech company. Return a JSON array (may be empty). Each item: {"topic":"string <=60 chars","confidence":0.0-1.0,"urgency":0.0-1.0,"summary":"2-3 sentences"}. confidence: 0.85=merged PR, 0.7=opened PR, 0.6=push. urgency: 0.5=active dev, 0.3=routine. Return raw JSON array only.`,
+      messages: [{ role: "user", content: truncated }],
+    });
+    raw = (response.content[0]?.type === "text" ? response.content[0].text : "[]").trim()
+      .replace(/^```(?:json)?\n?/, "").replace(/\n?```$/, "");
+  } catch (err) {
+    logger.warn({ err }, "webhook: signal extraction failed");
+    return;
+  }
+  let signals: Array<{ topic: string; confidence: number; urgency: number; summary: string }>;
+  try { signals = JSON.parse(raw); if (!Array.isArray(signals)) return; } catch { return; }
+
+  const entry = await prisma.entry.findUnique({ where: { id: entryId }, select: { createdAt: true, metadata: true } });
+  for (const sig of signals) {
+    await prisma.signal.create({
+      data: {
+        userId,
+        entryId,
+        topic: sig.topic,
+        confidence: sig.confidence,
+        urgency: sig.urgency,
+        metadata: { summary: sig.summary, source },
+        createdAt: entry?.createdAt ?? new Date(),
+      },
+    });
+  }
+  await prisma.entry.update({ where: { id: entryId }, data: { tags: { push: "signal-processed" } } });
+  logger.info({ entryId, count: signals.length }, "webhook: signals extracted");
+}
 
 export const githubWebhookRouter = Router();
 
@@ -197,6 +237,10 @@ githubWebhookRouter.post("/webhooks/github", async (req: Request, res: Response)
     });
     logger.info({ entryId: entry.id, event, repo: repo(payload) }, "GitHub event captured");
     res.status(200).json({ received: true, captured: true, entryId: entry.id });
+    // Fire-and-forget: extract signals immediately so they appear without waiting for cron
+    extractAndSaveSignals(entry.id, user.id, built.text, "github").catch((e) =>
+      logger.warn({ err: e }, "webhook: background signal extraction error")
+    );
   } catch (err) {
     logger.error({ err, event }, "GitHub webhook: captureEntry failed");
     res.status(500).json({ error: "internal error" });
