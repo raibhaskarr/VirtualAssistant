@@ -212,6 +212,7 @@ export const api = {
     priority?: TicketPriority;
     labels?: string[];
     assigneeEmails?: string[];
+    estimatePoints?: number;
   }) => request<{ ticket: Ticket }>("/tickets", { method: "POST", body: JSON.stringify(data) }),
 
   updateTicket: (id: string, data: {
