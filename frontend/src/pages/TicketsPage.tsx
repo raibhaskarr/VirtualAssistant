@@ -120,23 +120,36 @@ function TicketDetail({
   const [commentText, setCommentText] = useState("");
   const [submittingComment, setSubmittingComment] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [users, setUsers] = useState<{ email: string; name: string | null }[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
     api.getTicket(ticket.id).then(({ ticket: t }) => setFull(t)).catch(() => {});
+    api.listUsers().then(({ users: u }) => setUsers(u)).catch(() => {});
   }, [ticket.id]);
 
-  const handleStatusChange = async (status: TicketStatus) => {
-    setUpdatingStatus(true);
+  const patch = async (data: Parameters<typeof api.updateTicket>[1]) => {
     try {
-      const { ticket: updated } = await api.updateTicket(full.id, { status });
+      const { ticket: updated } = await api.updateTicket(full.id, data);
       setFull(updated);
       onUpdate(updated);
     } catch {
-      setError("Failed to update status.");
-    } finally {
-      setUpdatingStatus(false);
+      setError("Failed to update ticket.");
     }
+  };
+
+  const handleStatusChange = async (status: TicketStatus) => {
+    setUpdatingStatus(true);
+    try { await patch({ status }); } finally { setUpdatingStatus(false); }
+  };
+
+  const handleAssigneeChange = async (email: string) => {
+    const emails = email ? [email] : [];
+    await patch({ assigneeEmails: emails });
+  };
+
+  const handlePriorityChange = async (priority: TicketPriority) => {
+    await patch({ priority });
   };
 
   const handleAddComment = async (e: React.FormEvent) => {
@@ -169,7 +182,6 @@ function TicketDetail({
               <span className="text-gray-400 text-xs font-mono">#{full.number}</span>
               <span>{TYPE_EMOJI[full.issueType]}</span>
               <StatusBadge status={full.status} />
-              <PriorityDot priority={full.priority} />
             </div>
             <h2 className="font-semibold text-gray-900 text-lg leading-snug">{full.title}</h2>
           </div>
@@ -177,6 +189,35 @@ function TicketDetail({
         </div>
 
         <div className="overflow-y-auto flex-1 p-5 space-y-5">
+          {/* Editable fields row */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <p className="text-xs font-medium text-gray-500 mb-1">Assignee</p>
+              <select
+                value={full.assigneeEmails[0] ?? ""}
+                onChange={(e) => handleAssigneeChange(e.target.value)}
+                className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-gray-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400"
+              >
+                <option value="">Unassigned</option>
+                {users.map((u) => (
+                  <option key={u.email} value={u.email}>{u.name ?? u.email}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-gray-500 mb-1">Priority</p>
+              <select
+                value={full.priority}
+                onChange={(e) => handlePriorityChange(e.target.value as TicketPriority)}
+                className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-gray-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400"
+              >
+                {(["LOW", "MEDIUM", "HIGH", "URGENT"] as TicketPriority[]).map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           {/* Status actions */}
           <div>
             <p className="text-xs font-medium text-gray-500 mb-2">Move to</p>
@@ -203,51 +244,19 @@ function TicketDetail({
           )}
 
           {/* Meta */}
-          <div className="grid grid-cols-2 gap-3 text-sm">
+          <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-gray-500">
             {full.labels.length > 0 && (
               <div>
-                <p className="text-xs font-medium text-gray-500 mb-1">Labels</p>
-                <div className="flex gap-1 flex-wrap">
-                  {full.labels.map((l) => (
-                    <span key={l} className="px-2 py-0.5 bg-gray-100 rounded-full text-xs text-gray-600">{l}</span>
-                  ))}
-                </div>
-              </div>
-            )}
-            {full.assigneeEmails.length > 0 && (
-              <div>
-                <p className="text-xs font-medium text-gray-500 mb-1">Assignees</p>
-                {full.assigneeEmails.map((e) => (
-                  <p key={e} className="text-xs text-gray-700">{e}</p>
+                <span className="font-medium text-gray-500">Labels: </span>
+                {full.labels.map((l) => (
+                  <span key={l} className="ml-1 px-1.5 py-0.5 bg-gray-100 rounded text-gray-600">{l}</span>
                 ))}
               </div>
             )}
-            {full.linkedBranch && (
-              <div>
-                <p className="text-xs font-medium text-gray-500 mb-1">Branch</p>
-                <code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded">{full.linkedBranch}</code>
-              </div>
-            )}
-            {full.linkedPrUrl && (
-              <div>
-                <p className="text-xs font-medium text-gray-500 mb-1">PR</p>
-                <a href={full.linkedPrUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600 underline truncate block">
-                  {full.linkedPrUrl}
-                </a>
-              </div>
-            )}
-            {full.milestone && (
-              <div>
-                <p className="text-xs font-medium text-gray-500 mb-1">Milestone</p>
-                <p className="text-xs text-gray-700">{full.milestone}</p>
-              </div>
-            )}
-            {full.estimatePoints != null && (
-              <div>
-                <p className="text-xs font-medium text-gray-500 mb-1">Estimate</p>
-                <p className="text-xs text-gray-700">{full.estimatePoints} pts</p>
-              </div>
-            )}
+            {full.linkedBranch && <span><span className="font-medium">Branch:</span> <code className="bg-gray-100 px-1 rounded">{full.linkedBranch}</code></span>}
+            {full.linkedPrUrl && <span><a href={full.linkedPrUrl} target="_blank" rel="noreferrer" className="text-blue-600 underline">View PR</a></span>}
+            {full.milestone && <span><span className="font-medium">Milestone:</span> {full.milestone}</span>}
+            {full.estimatePoints != null && <span><span className="font-medium">Estimate:</span> {full.estimatePoints} pts</span>}
           </div>
 
           {/* Comments */}
@@ -330,9 +339,14 @@ function TicketCard({ ticket, onClick }: { ticket: Ticket; onClick: () => void }
 
 function CreateForm({ onCreated }: { onCreated: (t: Ticket) => void }) {
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ title: "", body: "", issueType: "TASK" as TicketIssueType, priority: "MEDIUM" as TicketPriority, labels: "" });
+  const [form, setForm] = useState({ title: "", body: "", issueType: "TASK" as TicketIssueType, priority: "MEDIUM" as TicketPriority, labels: "", assigneeEmail: "" });
+  const [users, setUsers] = useState<{ email: string; name: string | null }[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (open) api.listUsers().then(({ users: u }) => setUsers(u)).catch(() => {});
+  }, [open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -345,9 +359,10 @@ function CreateForm({ onCreated }: { onCreated: (t: Ticket) => void }) {
         issueType: form.issueType,
         priority: form.priority,
         labels: form.labels ? form.labels.split(",").map((l) => l.trim()).filter(Boolean) : [],
+        assigneeEmails: form.assigneeEmail ? [form.assigneeEmail] : [],
       });
       onCreated(ticket);
-      setForm({ title: "", body: "", issueType: "TASK", priority: "MEDIUM", labels: "" });
+      setForm({ title: "", body: "", issueType: "TASK", priority: "MEDIUM", labels: "", assigneeEmail: "" });
       setOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create ticket.");
@@ -391,7 +406,7 @@ function CreateForm({ onCreated }: { onCreated: (t: Ticket) => void }) {
         <div>
           <label className="block text-xs text-gray-500 mb-1">Type</label>
           <select
-            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400"
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400 bg-white"
             value={form.issueType}
             onChange={(e) => setForm((f) => ({ ...f, issueType: e.target.value as TicketIssueType }))}
           >
@@ -403,7 +418,7 @@ function CreateForm({ onCreated }: { onCreated: (t: Ticket) => void }) {
         <div>
           <label className="block text-xs text-gray-500 mb-1">Priority</label>
           <select
-            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400"
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400 bg-white"
             value={form.priority}
             onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value as TicketPriority }))}
           >
@@ -412,6 +427,19 @@ function CreateForm({ onCreated }: { onCreated: (t: Ticket) => void }) {
             ))}
           </select>
         </div>
+      </div>
+      <div>
+        <label className="block text-xs text-gray-500 mb-1">Assign to</label>
+        <select
+          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400 bg-white"
+          value={form.assigneeEmail}
+          onChange={(e) => setForm((f) => ({ ...f, assigneeEmail: e.target.value }))}
+        >
+          <option value="">Unassigned</option>
+          {users.map((u) => (
+            <option key={u.email} value={u.email}>{u.name ?? u.email}</option>
+          ))}
+        </select>
       </div>
       <input
         className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400"

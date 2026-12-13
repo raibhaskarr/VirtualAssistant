@@ -108,6 +108,20 @@ ticketsRouter.patch("/tickets/:id", async (req: Request, res: Response, next: Ne
     if (!existing || existing.userId !== req.user!.id)
       return res.status(404).json({ error: "Ticket not found." });
     const ticket = await updateTicket(req.params.id, body);
+    // Notify newly added assignees via Teams
+    if (body.assigneeEmails) {
+      const prev = new Set(existing.assigneeEmails);
+      const newAssignees = body.assigneeEmails.filter((e) => !prev.has(e));
+      if (newAssignees.length > 0) {
+        const appUrl = process.env["APP_URL"] ?? "https://va.tradesocio.com";
+        const msg = `📋 Ticket assigned to you: [#${ticket.number}] ${ticket.title}\n` +
+                    `Type: ${ticket.issueType}  Priority: ${ticket.priority}\n` +
+                    `${appUrl}/tickets/${ticket.id}`;
+        for (const email of newAssignees) {
+          sendTeamsMessage(email, msg).catch((e) => console.warn("[teams-notify]", e.message));
+        }
+      }
+    }
     res.json({ ticket });
   } catch (err) {
     next(err);
