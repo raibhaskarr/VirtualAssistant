@@ -134,7 +134,7 @@ export interface ListSignalsInput {
   limit?: number;
 }
 
-export async function listSignals(input: ListSignalsInput): Promise<(Signal & { entry: { tags: string[]; createdAt: Date } | null })[]> {
+export async function listSignals(input: ListSignalsInput): Promise<(Signal & { entry: { tags: string[]; createdAt: Date; title: string | null } | null })[]> {
   return prisma.signal.findMany({
     where: {
       userId: input.userId,
@@ -142,6 +142,6 @@ export async function listSignals(input: ListSignalsInput): Promise<(Signal & { 
     },
     orderBy: [{ urgency: "desc" }, { confidence: "desc" }, { createdAt: "desc" }],
     take: input.limit ?? 200,
-    include: { entry: { select: { tags: true, createdAt: true } } },
+    include: { entry: { select: { tags: true, createdAt: true, title: true } } },
   });
 }

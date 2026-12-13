@@ -133,12 +133,23 @@ export default function SignalsPage() {
                     </div>
                   </button>
 
-                  {isOpen && summary && (
-                    <div className="border-t border-gray-100 px-4 py-3 bg-gray-50">
-                      <p className="text-xs font-medium text-gray-500 uppercase mb-1">Summary</p>
-                      <p className="text-sm text-gray-800">{summary}</p>
+                  {isOpen && (
+                    <div className="border-t border-gray-100 px-4 py-3 bg-gray-50 space-y-2">
+                      {summary && (
+                        <>
+                          <p className="text-xs font-medium text-gray-500 uppercase">Summary</p>
+                          <p className="text-sm text-gray-800">{summary}</p>
+                        </>
+                      )}
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
+                        {sig.metadata.repo && <span><span className="font-medium">Repo:</span> {String(sig.metadata.repo)}</span>}
+                        {sig.metadata.chatLabel && <span><span className="font-medium">Chat:</span> {String(sig.metadata.chatLabel)}</span>}
+                        {sig.metadata.from && <span><span className="font-medium">From:</span> {String(sig.metadata.from)}</span>}
+                        {sig.metadata.subject && <span><span className="font-medium">Subject:</span> {String(sig.metadata.subject)}</span>}
+                        {sig.entry?.title && <span><span className="font-medium">Entry:</span> {sig.entry.title}</span>}
+                      </div>
                       {sig.entry?.tags.length ? (
-                        <div className="flex gap-1 mt-2 flex-wrap">
+                        <div className="flex gap-1 flex-wrap">
                           {sig.entry.tags.map((t) => (
                             <span key={t} className="text-xs bg-blue-50 text-blue-600 px-2 py-0.5 rounded">{t}</span>
                           ))}

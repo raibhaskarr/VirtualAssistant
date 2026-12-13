@@ -49,37 +49,56 @@ interface ExtractedSignal {
   summary: string;
 }
 
-async function extractSignals(entryText: string, _entryId: string): Promise<ExtractedSignal[]> {
-  // Truncate very long entries
-  const text = entryText.length > 3000 ? entryText.slice(0, 3000) + "\n[truncated]" : entryText;
+function buildSystemPrompt(source: string): string {
+  const sourceHints: Record<string, string> = {
+    github: `- For PRs/commits: topic = the component/feature/system being changed (confidence 0.65-0.85)
+- Include what changed and why in the summary (2-3 sentences)
+- Always extract a signal — every PR touches something meaningful`,
+    teams: `- Look for: client issues/complaints, system outages, integration questions, go-live status, action items, feature requests, UAT feedback
+- Support chats with checkpoint statuses ARE signals (system health, client satisfaction)
+- Technical integration discussions ARE signals (integration progress, API changes, blockers)
+- Topic = the client/system/feature being discussed (e.g. "Investec UAT", "Fynxt Redis Integration")
+- Skip: pure social greetings with no content, leave/holiday messages, HR/admin only`,
+    email: `- Look for: client requests, production incidents, deployment results, security alerts, billing issues, action items from stakeholders
+- Azure alerts, deployment failures, Atlassian tickets = high-value signals
+- Topic = the system or project referenced (e.g. "Azure VM Availability", "Investec PROD Deployment")
+- Skip: newsletters, market summaries, travel/expense emails with no action items`,
+  };
 
-  const response = await anthropic.messages.create({
-    model: "claude-haiku-4-5-20251001",
-    max_tokens: 512,
-    system: `You are a signal extractor for a software engineering operations platform.
-Extract work signals from the given content. A signal represents activity around a named feature, system, or issue.
+  const hint = sourceHints[source] ?? sourceHints.github;
+
+  return `You are a signal extractor for a software engineering operations platform at a fintech company (Tradesocio).
+Extract work signals from the given content. A signal represents meaningful activity around a named client, feature, system, or operational issue.
 
 Return a JSON array (may be empty). Each item:
 {
-  "topic": "canonical feature/system name e.g. 'ORMS Corporate Actions', 'Investec FIX', 'MT5 Integration', 'ORMS Dividends'",
+  "topic": "canonical name e.g. 'Investec UAT', 'ORMS Corporate Actions', 'Fynxt Redis Integration', 'Azure VM Alert'",
   "confidence": 0.0-1.0,
   "urgency": 0.0-1.0,
-  "summary": "one sentence: what is happening on this topic"
+  "summary": "2-3 sentences: what is happening, what is the impact or outcome, any action needed"
 }
 
-Rules:
-- For git commits: extract the component/feature being changed (confidence 0.6-0.8)
-- For bug reports or incidents: high confidence (0.8-1.0), urgency based on severity
-- For client discussions or requests: confidence 0.7-0.9
-- For general chat/scheduling/HR/personal talk: return []
-- topic must be <= 60 chars, title-case, specific (not generic like "Bug Fix")
-- urgency: 1.0 = production down, 0.7 = client-reported issue, 0.3 = active dev, 0.1 = background
-- Return raw JSON array only, no markdown fences`,
+Source-specific rules:
+${hint}
+
+General rules:
+- topic must be <= 60 chars, title-case, specific (not "Bug Fix" or "Update")
+- confidence: 0.9 = explicit client issue/incident, 0.75 = active project work, 0.6 = background activity
+- urgency: 1.0 = production down, 0.8 = client-reported issue blocking work, 0.5 = active dev/UAT, 0.2 = background/routine
+- Return raw JSON array only, no markdown fences`;
+}
+
+async function extractSignals(entryText: string, source: string): Promise<ExtractedSignal[]> {
+  const text = entryText.length > 4000 ? entryText.slice(0, 4000) + "\n[truncated]" : entryText;
+
+  const response = await anthropic.messages.create({
+    model: "claude-haiku-4-5-20251001",
+    max_tokens: 1024,
+    system: buildSystemPrompt(source),
     messages: [{ role: "user", content: text }],
   });
 
   let raw = response.content[0]?.type === "text" ? response.content[0].text.trim() : "[]";
-  // Strip markdown code fences if present
   raw = raw.replace(/^```(?:json)?\n?/, "").replace(/\n?```$/, "").trim();
   try {
     const parsed = JSON.parse(raw);
@@ -121,9 +140,10 @@ async function main() {
     // Skip very short entries — unlikely to contain actionable signals
     if (entry.text.trim().length < 80) { skipped++; continue; }
 
+    const entrySource = entry.tags[0] ?? entry.source.toLowerCase();
     let signals: ExtractedSignal[] = [];
     try {
-      signals = await extractSignals(entry.text, entry.id);
+      signals = await extractSignals(entry.text, entrySource);
     } catch (err) {
       console.warn(`  [error] entry ${entry.id}: ${(err as Error).message}`);
       continue;
@@ -148,6 +168,23 @@ async function main() {
       signalCount++;
 
       if (!dryRun) {
+        // Build richer metadata from the entry's own metadata field
+        const entryMeta = entry.metadata as Record<string, unknown> ?? {};
+        const richMeta: Record<string, unknown> = {
+          summary: sig.summary,
+          source: entrySource,
+          entryTitle: entry.title,
+        };
+        // GitHub: repo is in metadata; pr/author details are in entry text
+        if (entryMeta.repo)        richMeta.repo        = entryMeta.repo;
+        if (entryMeta.githubEvent) richMeta.githubEvent = entryMeta.githubEvent;
+        // Teams: chatLabel is the human-readable chat/channel name
+        if (entryMeta.chatLabel)   richMeta.chatLabel   = entryMeta.chatLabel;
+        if (entryMeta.chatType)    richMeta.chatType    = entryMeta.chatType;
+        // Email: subject and from are in metadata
+        if (entryMeta.subject)     richMeta.subject     = entryMeta.subject;
+        if (entryMeta.from)        richMeta.from        = entryMeta.from;
+
         await prisma.signal.create({
           data: {
             userId: user.id,
@@ -155,7 +192,7 @@ async function main() {
             topic: sig.topic,
             confidence: sig.confidence,
             urgency: sig.urgency,
-            metadata: { summary: sig.summary } as never,
+            metadata: richMeta as never,
           },
         });
       }

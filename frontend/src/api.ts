@@ -79,7 +79,7 @@ export interface Signal {
   processed: boolean;
   metadata: Record<string, unknown>;
   createdAt: string;
-  entry: { tags: string[]; createdAt: string } | null;
+  entry: { tags: string[]; createdAt: string; title: string | null } | null;
 }
 
 export type TicketStatus = "OPEN" | "IN_PROGRESS" | "IN_REVIEW" | "CLOSED";
