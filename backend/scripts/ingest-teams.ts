@@ -351,7 +351,7 @@ function formatThread(thread: Thread, context: string): { text: string; date: st
 
 // ── Dedup ────────────────────────────────────────────────────────────────────
 
-async function fetchKnownThreadIds(userId: string): Promise<Set<string>> {
+async function fetchKnownMessageIds(userId: string): Promise<Set<string>> {
   const existing = await prisma.entry.findMany({
     where: { userId, tags: { has: "teams" } },
     select: { metadata: true },
@@ -359,7 +359,13 @@ async function fetchKnownThreadIds(userId: string): Promise<Set<string>> {
   const set = new Set<string>();
   for (const e of existing) {
     const m = e.metadata as Record<string, unknown> | null;
-    if (m && typeof m["threadId"] === "string") set.add(m["threadId"]);
+    if (!m) continue;
+    // Legacy: single threadId
+    if (typeof m["threadId"] === "string") set.add(m["threadId"]);
+    // New: all message IDs in the window stored as array
+    if (Array.isArray(m["messageIds"])) {
+      for (const id of m["messageIds"]) if (typeof id === "string") set.add(id);
+    }
   }
   return set;
 }
@@ -396,9 +402,11 @@ async function ingestThread(
   userId: string,
   knownIds: Set<string>,
 ): Promise<boolean> {
-  if (knownIds.has(thread.rootId)) return false;
-
   const allMsgs = [thread.root, ...thread.replies];
+  const allIds = allMsgs.map((m) => m.id);
+  // Skip if any message in this window was already ingested (handles regrouping across runs)
+  if (allIds.some((id) => knownIds.has(id))) return false;
+
   const nonNoise = allMsgs.filter((m) => !isNoise(m));
   if (nonNoise.length === 0) return false;
 
@@ -427,7 +435,7 @@ async function ingestThread(
 
   if (dryRun) {
     console.log(`  [dry] ${title.slice(0, 80)}`);
-    knownIds.add(thread.rootId);
+    for (const id of allIds) knownIds.add(id);
     return true;
   }
 
@@ -436,12 +444,12 @@ async function ingestThread(
     title,
     source: "API",
     tags,
-    metadata: { ...metadata, threadId: thread.rootId, messageDate: date },
+    metadata: { ...metadata, threadId: thread.rootId, messageIds: allIds, messageDate: date },
     userId,
     createdAt: new Date(date),
   });
 
-  knownIds.add(thread.rootId);
+  for (const id of allIds) knownIds.add(id);
   process.stdout.write(".");
   return true;
 }
@@ -602,7 +610,7 @@ async function main() {
   const me = await graphGet<{ displayName?: string; mail?: string }>("/me");
   console.log(`\nAuthenticated as: ${me.displayName} (${me.mail})`);
 
-  const knownIds = await fetchKnownThreadIds(user.id);
+  const knownIds = await fetchKnownMessageIds(user.id);
   console.log(`Already ingested: ${knownIds.size} threads`);
 
   let total = 0;
