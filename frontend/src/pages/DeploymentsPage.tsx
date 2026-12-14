@@ -1,18 +1,19 @@
 import { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { api, clearToken, getStoredUser, type DeploymentRecord } from "../api";
+import { api, type DeploymentRecord } from "../api";
+import { cn } from "../lib/utils";
+import { RefreshCw, ExternalLink } from "lucide-react";
 
 function StatusBadge({ status }: { status: string }) {
   const styles: Record<string, string> = {
-    success:  "bg-green-100 text-green-700",
+    success:  "bg-emerald-100 text-emerald-700",
     failure:  "bg-red-100 text-red-700",
     error:    "bg-red-100 text-red-700",
-    pending:  "bg-yellow-100 text-yellow-700",
-    inactive: "bg-gray-100 text-gray-500",
-    unknown:  "bg-gray-100 text-gray-400",
+    pending:  "bg-amber-100 text-amber-700",
+    inactive: "bg-zinc-100 text-zinc-500",
+    unknown:  "bg-zinc-100 text-zinc-400",
   };
   return (
-    <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${styles[status] ?? styles.unknown}`}>
+    <span className={cn("text-xs font-medium px-2 py-0.5 rounded-full", styles[status] ?? styles.unknown)}>
       {status}
     </span>
   );
@@ -24,8 +25,7 @@ function timeAgo(iso: string) {
   if (mins < 60) return `${mins}m ago`;
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
 }
 
 function repoShort(full: string) {
@@ -33,138 +33,136 @@ function repoShort(full: string) {
 }
 
 export default function DeploymentsPage() {
-  const navigate = useNavigate();
-  const user = getStoredUser();
   const [deployments, setDeployments] = useState<DeploymentRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [repoFilter, setRepoFilter] = useState("all");
 
-  useEffect(() => {
-    api.listDeployments()
-      .then((r) => { setDeployments(r.deployments); setError(""); })
-      .catch((e) => setError((e as Error).message))
-      .finally(() => setLoading(false));
-  }, []);
+  const load = async (showRefreshing = false) => {
+    if (showRefreshing) setRefreshing(true); else setLoading(true);
+    try {
+      const r = await api.listDeployments();
+      setDeployments(r.deployments);
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => { load(); }, []);
 
   const repos = ["all", ...Array.from(new Set(deployments.map((d) => d.repo))).sort()];
   const filtered = repoFilter === "all" ? deployments : deployments.filter((d) => d.repo === repoFilter);
-
-  // Group by repo
   const grouped = filtered.reduce<Record<string, DeploymentRecord[]>>((acc, d) => {
     (acc[d.repo] ??= []).push(d);
     return acc;
   }, {});
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <nav className="bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between">
-        <span className="font-semibold text-gray-900">virtualAssistant</span>
-        <div className="flex items-center gap-4 text-sm">
-          <Link to="/" className="text-gray-500 hover:text-gray-900">Capture</Link>
-          <Link to="/search" className="text-gray-500 hover:text-gray-900">Search</Link>
-          <Link to="/tickets" className="text-gray-500 hover:text-gray-900">Tickets</Link>
-          <Link to="/signals" className="text-gray-500 hover:text-gray-900">Signals</Link>
-          <span className="font-medium text-blue-600">Deployments</span>
-          <span className="text-gray-400">|</span>
-          <span className="text-gray-500">{user?.email}</span>
-          <button onClick={() => { clearToken(); navigate("/login", { replace: true }); }} className="text-gray-400 hover:text-gray-700">Sign out</button>
+    <div className="flex flex-col h-full overflow-hidden">
+      {/* Header */}
+      <div className="bg-white border-b border-zinc-200 px-6 py-4 shrink-0">
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <h1 className="text-lg font-semibold text-zinc-900">Deployments</h1>
+            <p className="text-xs text-zinc-400">Latest deployment per environment across all repos</p>
+          </div>
+          <button
+            onClick={() => load(true)}
+            disabled={refreshing}
+            className="flex items-center gap-1.5 text-xs px-3 py-1.5 border border-zinc-200 rounded-lg text-zinc-600 hover:bg-zinc-50 transition-colors disabled:opacity-50"
+          >
+            <RefreshCw size={12} className={cn(refreshing && "animate-spin")} /> Refresh
+          </button>
         </div>
-      </nav>
 
-      <div className="max-w-5xl mx-auto px-4 py-8">
-        <div className="mb-6">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h1 className="text-xl font-semibold text-gray-900">Deployments</h1>
-              <p className="text-sm text-gray-500 mt-0.5">Latest deployment per environment across all repos</p>
-            </div>
+        {/* Repo filter pills */}
+        <div className="flex flex-wrap gap-1.5">
+          {repos.map((r) => (
             <button
-              onClick={() => { setLoading(true); api.listDeployments().then((r) => { setDeployments(r.deployments); setLoading(false); }); }}
-              className="text-xs px-3 py-1.5 border border-gray-200 rounded-lg text-gray-600 hover:bg-gray-50"
+              key={r}
+              onClick={() => setRepoFilter(r)}
+              className={cn(
+                "text-xs px-3 py-1 rounded-full border transition-colors",
+                repoFilter === r
+                  ? "bg-zinc-900 text-white border-zinc-900"
+                  : "border-zinc-200 text-zinc-500 hover:border-zinc-400 bg-white"
+              )}
             >
-              Refresh
+              {r === "all" ? "All repos" : repoShort(r)}
             </button>
-          </div>
-
-          {/* Repo filter */}
-          <div className="flex gap-2 flex-wrap">
-            {repos.map((r) => (
-              <button
-                key={r}
-                onClick={() => setRepoFilter(r)}
-                className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
-                  repoFilter === r
-                    ? "bg-gray-900 text-white border-gray-900"
-                    : "border-gray-200 text-gray-600 hover:border-gray-400 bg-white"
-                }`}
-              >
-                {r === "all" ? "All repos" : repoShort(r)}
-              </button>
-            ))}
-          </div>
+          ))}
         </div>
+      </div>
 
-        {error && <p className="text-sm text-red-600 mb-4">{error}</p>}
+      {/* Content */}
+      <div className="flex-1 overflow-y-auto px-6 py-4">
+        {error && <p className="text-sm text-red-500 mb-4">{error}</p>}
 
         {loading ? (
-          <div className="text-center py-16 text-gray-400">Loading deployments…</div>
+          <div className="text-center py-16 text-zinc-400">Loading deployments…</div>
         ) : Object.keys(grouped).length === 0 ? (
-          <div className="text-center py-16 text-gray-400">No deployments found.</div>
+          <div className="text-center py-16 text-zinc-400">No deployments found.</div>
         ) : (
           <div className="space-y-4">
             {Object.entries(grouped).map(([repo, deps]) => (
-              <div key={repo} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-                <div className="px-4 py-3 border-b border-gray-100 bg-gray-50 flex items-center gap-2">
-                  <span className="text-sm font-semibold text-gray-800">{repoShort(repo)}</span>
-                  <span className="text-xs text-gray-400">{repo}</span>
+              <div key={repo} className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
+                <div className="px-4 py-3 border-b border-zinc-100 bg-zinc-50 flex items-center gap-2">
+                  <span className="text-sm font-semibold text-zinc-800">{repoShort(repo)}</span>
+                  <span className="text-xs text-zinc-400">{repo}</span>
                 </div>
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-xs text-gray-400 border-b border-gray-100">
-                      <th className="text-left px-4 py-2 font-medium">Environment</th>
-                      <th className="text-left px-4 py-2 font-medium">Branch / Ref</th>
-                      <th className="text-left px-4 py-2 font-medium">SHA</th>
-                      <th className="text-left px-4 py-2 font-medium">Version</th>
-                      <th className="text-left px-4 py-2 font-medium">Status</th>
-                      <th className="text-left px-4 py-2 font-medium">Deployed</th>
-                      <th className="text-left px-4 py-2 font-medium">By</th>
-                      <th className="px-4 py-2" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {deps.map((d, i) => (
-                      <tr key={i} className="border-b border-gray-50 last:border-0 hover:bg-gray-50">
-                        <td className="px-4 py-2.5">
-                          <span className="text-xs font-medium bg-purple-50 text-purple-700 px-2 py-0.5 rounded">
-                            {d.environment}
-                          </span>
-                        </td>
-                        <td className="px-4 py-2.5 text-gray-700 font-mono text-xs">{d.ref}</td>
-                        <td className="px-4 py-2.5">
-                          <code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded text-gray-600">{d.sha}</code>
-                        </td>
-                        <td className="px-4 py-2.5">
-                          {d.version
-                            ? <span className="text-xs font-medium bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded">{d.version}</span>
-                            : <span className="text-xs text-gray-300">—</span>
-                          }
-                        </td>
-                        <td className="px-4 py-2.5"><StatusBadge status={d.status} /></td>
-                        <td className="px-4 py-2.5 text-xs text-gray-500" title={d.deployedAt}>
-                          {timeAgo(d.deployedAt)}
-                        </td>
-                        <td className="px-4 py-2.5 text-xs text-gray-500">{d.deployedBy}</td>
-                        <td className="px-4 py-2.5">
-                          {d.environmentUrl && (
-                            <a href={d.environmentUrl} target="_blank" rel="noopener noreferrer"
-                               className="text-xs text-blue-500 hover:underline">↗</a>
-                          )}
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm min-w-[640px]">
+                    <thead>
+                      <tr className="text-xs text-zinc-400 border-b border-zinc-100">
+                        <th className="text-left px-4 py-2 font-medium">Environment</th>
+                        <th className="text-left px-4 py-2 font-medium">Branch / Ref</th>
+                        <th className="text-left px-4 py-2 font-medium">SHA</th>
+                        <th className="text-left px-4 py-2 font-medium">Version</th>
+                        <th className="text-left px-4 py-2 font-medium">Status</th>
+                        <th className="text-left px-4 py-2 font-medium">Deployed</th>
+                        <th className="text-left px-4 py-2 font-medium">By</th>
+                        <th className="px-4 py-2" />
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {deps.map((d, i) => (
+                        <tr key={i} className="border-b border-zinc-50 last:border-0 hover:bg-zinc-50 transition-colors">
+                          <td className="px-4 py-2.5">
+                            <span className="text-xs font-medium bg-purple-50 text-purple-700 px-2 py-0.5 rounded-full">
+                              {d.environment}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-zinc-600">{d.ref}</td>
+                          <td className="px-4 py-2.5">
+                            <code className="text-xs bg-zinc-100 px-1.5 py-0.5 rounded text-zinc-500">{d.sha}</code>
+                          </td>
+                          <td className="px-4 py-2.5">
+                            {d.version
+                              ? <span className="text-xs font-semibold bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full">{d.version}</span>
+                              : <span className="text-xs text-zinc-300">—</span>
+                            }
+                          </td>
+                          <td className="px-4 py-2.5"><StatusBadge status={d.status} /></td>
+                          <td className="px-4 py-2.5 text-xs text-zinc-500" title={d.deployedAt}>{timeAgo(d.deployedAt)}</td>
+                          <td className="px-4 py-2.5 text-xs text-zinc-500">{d.deployedBy}</td>
+                          <td className="px-4 py-2.5">
+                            {d.environmentUrl && (
+                              <a href={d.environmentUrl} target="_blank" rel="noopener noreferrer"
+                                 className="text-indigo-500 hover:text-indigo-700">
+                                <ExternalLink size={13} />
+                              </a>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             ))}
           </div>

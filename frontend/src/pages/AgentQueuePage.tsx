@@ -1,0 +1,418 @@
+import { useState, useEffect, useCallback } from "react";
+import { api, type AgentTask, type AgentRun, type AgentName } from "../api";
+import { cn } from "../lib/utils";
+import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot } from "lucide-react";
+
+const AGENT_OPTIONS: { value: AgentName; label: string; color: string }[] = [
+  { value: "claude-code", label: "Claude Code", color: "bg-orange-100 text-orange-700" },
+  { value: "gemini-cli",  label: "Gemini CLI",  color: "bg-blue-100 text-blue-700"   },
+  { value: "codex",       label: "Codex",       color: "bg-emerald-100 text-emerald-700" },
+];
+
+const STATUS_STYLES: Record<string, string> = {
+  PENDING:   "bg-zinc-100 text-zinc-600",
+  RUNNING:   "bg-blue-100 text-blue-700",
+  DONE:      "bg-emerald-100 text-emerald-700",
+  SUCCEEDED: "bg-emerald-100 text-emerald-700",
+  FAILED:    "bg-red-100 text-red-700",
+};
+
+function timeAgo(iso: string) {
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+function StatusBadge({ status }: { status: string }) {
+  return (
+    <span className={cn("text-xs font-medium px-2 py-0.5 rounded-full", STATUS_STYLES[status] ?? STATUS_STYLES.PENDING)}>
+      {status}
+    </span>
+  );
+}
+
+function AgentBadge({ agent }: { agent: AgentName }) {
+  const opt = AGENT_OPTIONS.find((o) => o.value === agent);
+  return (
+    <span className={cn("text-xs font-medium px-2 py-0.5 rounded-full", opt?.color ?? "bg-zinc-100 text-zinc-600")}>
+      {opt?.label ?? agent}
+    </span>
+  );
+}
+
+// ── Run card ──────────────────────────────────────────────────────────────────
+
+function RunCard({ run }: { run: AgentRun }) {
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const durationSec = run.durationMs != null ? (run.durationMs / 1000).toFixed(1) : null;
+
+  return (
+    <div className="border border-zinc-200 rounded-lg bg-white overflow-hidden">
+      <div className="flex items-center gap-3 px-4 py-2.5">
+        <AgentBadge agent={run.agent} />
+        <StatusBadge status={run.status} />
+        {run.exitCode != null && (
+          <span className="text-xs text-zinc-400">exit {run.exitCode}</span>
+        )}
+        {durationSec && <span className="text-xs text-zinc-400">{durationSec}s</span>}
+        <span className="text-xs text-zinc-400 ml-auto">{timeAgo(run.createdAt)}</span>
+      </div>
+
+      {run.error && (
+        <div className="px-4 pb-2.5 text-xs text-red-600">{run.error}</div>
+      )}
+
+      {/* Changed files */}
+      {run.changedFiles.length > 0 && (
+        <div className="border-t border-zinc-100">
+          <button
+            onClick={() => setFilesOpen((o) => !o)}
+            className="flex items-center gap-2 w-full px-4 py-2 text-xs text-zinc-500 hover:bg-zinc-50 transition-colors"
+          >
+            <FileCode size={12} />
+            {run.changedFiles.length} changed {run.changedFiles.length === 1 ? "file" : "files"}
+            {filesOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
+          {filesOpen && (
+            <div className="px-4 pb-3 space-y-1">
+              {run.changedFiles.map((f, i) => (
+                <div key={i} className="flex items-center gap-2 text-xs">
+                  <span className={cn("px-1.5 py-0.5 rounded font-mono text-xs",
+                    f.status === "added" ? "bg-emerald-50 text-emerald-700" :
+                    f.status === "deleted" ? "bg-red-50 text-red-700" :
+                    "bg-zinc-100 text-zinc-600"
+                  )}>
+                    {f.status[0].toUpperCase()}
+                  </span>
+                  <code className="text-zinc-700">{f.path}</code>
+                  {f.oldPath && <span className="text-zinc-400">(was {f.oldPath})</span>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Logs */}
+      {(run.stdout || run.stderr) && (
+        <div className="border-t border-zinc-100">
+          <button
+            onClick={() => setLogsOpen((o) => !o)}
+            className="flex items-center gap-2 w-full px-4 py-2 text-xs text-zinc-500 hover:bg-zinc-50 transition-colors"
+          >
+            <Terminal size={12} /> Logs
+            {logsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
+          {logsOpen && (
+            <div className="px-4 pb-3">
+              <pre className="text-xs font-mono text-zinc-700 bg-zinc-900 text-zinc-200 rounded-lg p-3 overflow-x-auto max-h-64 whitespace-pre-wrap">
+                {[run.stdout, run.stderr].filter(Boolean).join("\n--- stderr ---\n")}
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Task card ─────────────────────────────────────────────────────────────────
+
+function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: boolean; onClick: () => void }) {
+  const latestRun = task.runs[task.runs.length - 1];
+  const isRunning = task.status === "RUNNING";
+
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        "w-full text-left px-4 py-3 border-b border-zinc-100 hover:bg-zinc-50 transition-colors",
+        selected && "bg-indigo-50 border-l-2 border-l-indigo-500"
+      )}
+    >
+      <div className="flex items-start gap-2 mb-1.5">
+        <Bot size={14} className={cn("shrink-0 mt-0.5", isRunning ? "text-blue-500 animate-pulse" : "text-zinc-400")} />
+        <div className="flex-1 min-w-0">
+          <p className={cn("text-sm font-medium truncate", selected ? "text-indigo-900" : "text-zinc-800")}>{task.title}</p>
+          <p className="text-xs text-zinc-400 truncate mt-0.5">{task.repoPath}</p>
+        </div>
+        <StatusBadge status={task.status} />
+      </div>
+      <div className="flex items-center gap-2 pl-5">
+        {latestRun && <AgentBadge agent={latestRun.agent} />}
+        <span className="text-xs text-zinc-400 ml-auto">{timeAgo(task.createdAt)}</span>
+      </div>
+    </button>
+  );
+}
+
+// ── Create form ───────────────────────────────────────────────────────────────
+
+function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void; onClose: () => void }) {
+  const [form, setForm] = useState({ title: "", description: "", repoPath: "", agents: ["claude-code"] as AgentName[] });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.title.trim() || form.agents.length === 0) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const { task } = await api.createAgentTask({
+        title: form.title.trim(),
+        description: form.description.trim(),
+        repoPath: form.repoPath.trim(),
+        agents: form.agents,
+      });
+      onCreated(task);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create task.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const toggleAgent = (agent: AgentName) => {
+    setForm((f) => ({
+      ...f,
+      agents: f.agents.includes(agent) ? f.agents.filter((a) => a !== agent) : [...f.agents, agent],
+    }));
+  };
+
+  const inp = "w-full border border-zinc-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300 text-zinc-800";
+
+  return (
+    <form onSubmit={handleSubmit} className="flex flex-col h-full">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-100">
+        <h2 className="font-semibold text-zinc-900">New agent task</h2>
+        <button type="button" onClick={onClose} className="text-zinc-400 hover:text-zinc-600"><X size={16} /></button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <div>
+          <label className="block text-xs font-medium text-zinc-500 mb-1">Task title *</label>
+          <input className={inp} placeholder="Fix auth bug in login flow" value={form.title}
+            onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} required autoFocus />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-zinc-500 mb-1">Description / instructions</label>
+          <textarea className={cn(inp, "resize-none")} rows={5}
+            placeholder="Detailed instructions for the agent…"
+            value={form.description}
+            onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-zinc-500 mb-1">Repository path *</label>
+          <input className={inp} placeholder="/home/tsadmin/tradesocio/YourRepo" value={form.repoPath}
+            onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} required />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-zinc-500 mb-2">Agents</label>
+          <div className="flex flex-wrap gap-2">
+            {AGENT_OPTIONS.map(({ value, label, color }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => toggleAgent(value)}
+                className={cn(
+                  "text-xs px-3 py-1.5 rounded-full border transition-colors font-medium",
+                  form.agents.includes(value)
+                    ? cn("border-transparent", color)
+                    : "border-zinc-200 text-zinc-500 hover:border-zinc-400"
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {error && <p className="text-xs text-red-600">{error}</p>}
+      </div>
+      <div className="px-5 py-4 border-t border-zinc-100 flex gap-2">
+        <button
+          type="submit"
+          disabled={submitting || !form.title.trim() || form.agents.length === 0}
+          className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+        >
+          {submitting ? "Queuing…" : "Queue task"}
+        </button>
+        <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg text-sm text-zinc-500 hover:bg-zinc-100 transition-colors">
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// ── Detail panel ──────────────────────────────────────────────────────────────
+
+function DetailPanel({ task, onClose, onRefresh }: { task: AgentTask; onClose: () => void; onRefresh: () => void }) {
+  const [polling, setPolling] = useState(false);
+
+  useEffect(() => {
+    if (task.status !== "RUNNING") return;
+    setPolling(true);
+    const id = setInterval(() => { onRefresh(); }, 5000);
+    return () => { clearInterval(id); setPolling(false); };
+  }, [task.status, onRefresh]);
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex items-start gap-3 px-5 py-4 border-b border-zinc-100 bg-white">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1 flex-wrap">
+            <StatusBadge status={task.status} />
+            {polling && <RefreshCw size={12} className="text-zinc-400 animate-spin" />}
+          </div>
+          <h2 className="font-semibold text-zinc-900 text-base leading-snug">{task.title}</h2>
+          <p className="text-xs text-zinc-400 mt-0.5 font-mono">{task.repoPath}</p>
+          <p className="text-xs text-zinc-400">{timeAgo(task.createdAt)}</p>
+        </div>
+        <button onClick={onClose} className="shrink-0 text-zinc-400 hover:text-zinc-600 mt-0.5"><X size={16} /></button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto">
+        {task.description && (
+          <div className="px-5 py-4 border-b border-zinc-100">
+            <p className="text-xs font-medium text-zinc-400 uppercase tracking-wide mb-2">Instructions</p>
+            <p className="text-sm text-zinc-700 whitespace-pre-wrap leading-relaxed">{task.description}</p>
+          </div>
+        )}
+
+        <div className="px-5 py-4 space-y-3">
+          <p className="text-xs font-medium text-zinc-400 uppercase tracking-wide">
+            Runs ({task.runs.length})
+          </p>
+          {task.runs.length === 0 ? (
+            <p className="text-sm text-zinc-400">No runs yet — task is queued.</p>
+          ) : (
+            [...task.runs].reverse().map((run) => <RunCard key={run.id} run={run} />)
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Main page ─────────────────────────────────────────────────────────────────
+
+type Panel = { type: "none" } | { type: "create" } | { type: "detail"; taskId: string };
+
+export default function AgentQueuePage() {
+  const [tasks, setTasks] = useState<AgentTask[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [panel, setPanel] = useState<Panel>({ type: "none" });
+
+  const load = useCallback(async () => {
+    try {
+      const { tasks: t } = await api.listAgentTasks();
+      setTasks(t);
+    } catch {} finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const refreshSelected = useCallback(async () => {
+    if (panel.type !== "detail") return;
+    try {
+      const { task } = await api.getAgentTask(panel.taskId);
+      setTasks((prev) => prev.map((t) => t.id === task.id ? task : t));
+    } catch {}
+  }, [panel]);
+
+  const handleCreated = (t: AgentTask) => {
+    setTasks((prev) => [t, ...prev]);
+    setPanel({ type: "detail", taskId: t.id });
+  };
+
+  const selectedId = panel.type === "detail" ? panel.taskId : null;
+  const selectedTask = tasks.find((t) => t.id === selectedId);
+  const panelOpen = panel.type !== "none";
+
+  const runningCount = tasks.filter((t) => t.status === "RUNNING").length;
+  const pendingCount = tasks.filter((t) => t.status === "PENDING").length;
+
+  return (
+    <div className="flex h-full overflow-hidden">
+      {/* Task list */}
+      <div className={cn("flex flex-col border-r border-zinc-200 bg-white shrink-0 overflow-hidden", panelOpen ? "w-80" : "flex-1")}>
+        <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between gap-2 shrink-0">
+          <div>
+            <h1 className="font-semibold text-zinc-900 text-sm">Agent Queue</h1>
+            {!loading && (
+              <p className="text-xs text-zinc-400">
+                {runningCount > 0 ? `${runningCount} running · ` : ""}{pendingCount > 0 ? `${pendingCount} pending · ` : ""}{tasks.length} total
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={load}
+              className="p-1.5 text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100 rounded-lg transition-colors"
+              title="Refresh"
+            >
+              <RefreshCw size={14} />
+            </button>
+            <button
+              onClick={() => setPanel({ type: "create" })}
+              className="flex items-center gap-1 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+            >
+              <Plus size={12} /> New
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto">
+          {loading ? (
+            <div className="p-6 text-center text-sm text-zinc-400">Loading…</div>
+          ) : tasks.length === 0 ? (
+            <div className="p-8 text-center">
+              <Bot size={32} className="text-zinc-300 mx-auto mb-3" />
+              <p className="text-sm text-zinc-500 font-medium">No tasks yet</p>
+              <p className="text-xs text-zinc-400 mt-1">Queue a task and an agent will work on it</p>
+              <button
+                onClick={() => setPanel({ type: "create" })}
+                className="mt-4 text-xs px-3 py-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors"
+              >
+                Create first task
+              </button>
+            </div>
+          ) : (
+            tasks.map((t) => (
+              <TaskCard
+                key={t.id}
+                task={t}
+                selected={t.id === selectedId}
+                onClick={() => setPanel({ type: "detail", taskId: t.id })}
+              />
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Right panel */}
+      {panelOpen && (
+        <div className="flex-1 overflow-hidden bg-white">
+          {panel.type === "create" && (
+            <CreatePanel onCreated={handleCreated} onClose={() => setPanel({ type: "none" })} />
+          )}
+          {panel.type === "detail" && selectedTask && (
+            <DetailPanel
+              key={selectedTask.id}
+              task={selectedTask}
+              onClose={() => setPanel({ type: "none" })}
+              onRefresh={refreshSelected}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

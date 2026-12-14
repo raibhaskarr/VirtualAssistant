@@ -1,12 +1,14 @@
 import { useState, useEffect, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { api, clearToken, getStoredUser, type Signal } from "../api";
+import { Link } from "react-router-dom";
+import { api, type Signal } from "../api";
 import CreateTicketModal from "../components/CreateTicketModal";
+import { cn } from "../lib/utils";
+import { ChevronDown, ChevronUp, ExternalLink, StickyNote, Ticket } from "lucide-react";
 
 function ConfidenceBadge({ value }: { value: number }) {
   const pct = Math.round(value * 100);
-  const color = pct >= 80 ? "bg-green-100 text-green-700" : pct >= 65 ? "bg-yellow-100 text-yellow-700" : "bg-gray-100 text-gray-500";
-  return <span className={`text-xs font-medium px-2 py-0.5 rounded ${color}`}>{pct}% conf</span>;
+  const cls = pct >= 80 ? "bg-emerald-100 text-emerald-700" : pct >= 65 ? "bg-amber-100 text-amber-700" : "bg-zinc-100 text-zinc-500";
+  return <span className={cn("text-xs font-medium px-2 py-0.5 rounded-full", cls)}>{pct}%</span>;
 }
 
 function UrgencyBar({ value }: { value: number }) {
@@ -14,21 +16,25 @@ function UrgencyBar({ value }: { value: number }) {
   const color = pct >= 70 ? "bg-red-400" : pct >= 40 ? "bg-orange-400" : "bg-blue-300";
   return (
     <div className="flex items-center gap-1.5">
-      <div className="w-16 h-1.5 bg-gray-200 rounded-full overflow-hidden">
-        <div className={`h-full rounded-full ${color}`} style={{ width: `${pct}%` }} />
+      <div className="w-14 h-1 bg-zinc-200 rounded-full overflow-hidden">
+        <div className={cn("h-full rounded-full", color)} style={{ width: `${pct}%` }} />
       </div>
-      <span className="text-xs text-gray-400">{pct}%</span>
+      <span className="text-xs text-zinc-400">{pct}%</span>
     </div>
   );
 }
 
 function SourceTag({ tag }: { tag: string }) {
-  const colors: Record<string, string> = {
-    github: "bg-gray-800 text-white",
-    teams: "bg-purple-100 text-purple-700",
-    email: "bg-blue-100 text-blue-700",
+  const styles: Record<string, string> = {
+    github: "bg-zinc-800 text-white",
+    teams:  "bg-purple-100 text-purple-700",
+    email:  "bg-blue-100 text-blue-700",
   };
-  return <span className={`text-xs px-2 py-0.5 rounded font-medium ${colors[tag] ?? "bg-gray-100 text-gray-600"}`}>{tag}</span>;
+  return (
+    <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", styles[tag] ?? "bg-zinc-100 text-zinc-600")}>
+      {tag}
+    </span>
+  );
 }
 
 function NotesEditor({ signal, onSaved }: { signal: Signal; onSaved: (notes: string | null) => void }) {
@@ -36,43 +42,33 @@ function NotesEditor({ signal, onSaved }: { signal: Signal; onSaved: (notes: str
   const [saving, setSaving] = useState(false);
   const dirty = text !== (signal.notes ?? "");
   const ref = useRef<HTMLTextAreaElement>(null);
-
   useEffect(() => { ref.current?.focus(); }, []);
 
-  async function save() {
+  const save = async () => {
     setSaving(true);
     try {
       await api.updateSignalNotes(signal.id, text.trim() || null);
       onSaved(text.trim() || null);
-    } finally {
-      setSaving(false);
-    }
-  }
+    } finally { setSaving(false); }
+  };
 
   return (
     <div className="space-y-1.5">
-      <p className="text-xs font-medium text-gray-500 uppercase">Context / Notes</p>
+      <p className="text-xs font-medium text-zinc-400 uppercase tracking-wide">Notes</p>
       <textarea
         ref={ref}
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={3}
         placeholder="Add context, observations, or next steps…"
-        className="w-full text-sm text-gray-800 border border-gray-200 rounded-lg px-3 py-2 resize-none focus:outline-none focus:ring-1 focus:ring-blue-400 bg-white"
+        className="w-full text-sm text-zinc-800 border border-zinc-200 rounded-lg px-3 py-2 resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300"
       />
       {dirty && (
         <div className="flex gap-2">
-          <button
-            onClick={save}
-            disabled={saving}
-            className="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-          >
+          <button onClick={save} disabled={saving} className="text-xs px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
             {saving ? "Saving…" : "Save"}
           </button>
-          <button
-            onClick={() => setText(signal.notes ?? "")}
-            className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50"
-          >
+          <button onClick={() => setText(signal.notes ?? "")} className="text-xs px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-500 hover:bg-zinc-50">
             Cancel
           </button>
         </div>
@@ -82,8 +78,6 @@ function NotesEditor({ signal, onSaved }: { signal: Signal; onSaved: (notes: str
 }
 
 export default function SignalsPage() {
-  const navigate = useNavigate();
-  const user = getStoredUser();
   const [signals, setSignals] = useState<Signal[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -96,190 +90,162 @@ export default function SignalsPage() {
 
   useEffect(() => {
     setLoading(true);
-    api.listSignals({
-      ticketed,
-      source: source === "all" ? undefined : source,
-      from: dateFrom || undefined,
-      to: dateTo || undefined,
-      limit: 500,
-    })
+    api.listSignals({ ticketed, source: source === "all" ? undefined : source, from: dateFrom || undefined, to: dateTo || undefined, limit: 500 })
       .then((r) => { setSignals(r.signals); setError(""); })
       .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(false));
   }, [ticketed, source, dateFrom, dateTo]);
-
-  function handleLogout() {
-    clearToken();
-    navigate("/login", { replace: true });
-  }
 
   const sourceTag = (s: Signal) => {
     const ms = typeof s.metadata?.source === "string" ? s.metadata.source : null;
     return ms ?? s.entry?.tags.find((t) => ["github", "teams", "email"].includes(t)) ?? "unknown";
   };
 
-  function handleTicketCreated(sig: Signal, ticketId: string) {
+  const handleTicketCreated = (sig: Signal, ticketId: string) => {
     setSignals((ss) => ss.map((s) => s.id === sig.id ? { ...s, ticketId } : s));
     setTicketModal(null);
-  }
+  };
+
+  const toggleBtn = "px-3 py-1 rounded-full text-xs font-medium transition-colors";
+  const activeToggle = "bg-zinc-900 text-white";
+  const inactiveToggle = "text-zinc-500 hover:bg-zinc-100";
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <nav className="bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between">
-        <span className="font-semibold text-gray-900">virtualAssistant</span>
-        <div className="flex items-center gap-4 text-sm">
-          <Link to="/" className="text-gray-500 hover:text-gray-900">Capture</Link>
-          <Link to="/search" className="text-gray-500 hover:text-gray-900">Search</Link>
-          <Link to="/tickets" className="text-gray-500 hover:text-gray-900">Tickets</Link>
-          <span className="font-medium text-blue-600">Signals</span>
-          <Link to="/deployments" className="text-gray-500 hover:text-gray-900">Deployments</Link>
-          <span className="text-gray-400">|</span>
-          <span className="text-gray-500">{user?.email}</span>
-          <button onClick={handleLogout} className="text-gray-400 hover:text-gray-700">Sign out</button>
-        </div>
-      </nav>
-
-      <div className="max-w-4xl mx-auto px-4 py-8">
-        <div className="mb-6">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h1 className="text-xl font-semibold text-gray-900">Signals</h1>
-              <p className="text-sm text-gray-500 mt-0.5">{signals.length} signals</p>
-            </div>
-          </div>
-          <div className="bg-white border border-gray-200 rounded-xl p-3 flex flex-wrap gap-3 items-center">
-            {/* Ticketed filter */}
-            <div className="flex gap-1 bg-gray-100 rounded-lg p-1 text-sm">
-              {([
-                { label: "All", value: undefined },
-                { label: "With ticket", value: true },
-                { label: "No ticket", value: false },
-              ] as const).map((opt) => (
-                <button
-                  key={String(opt.value)}
-                  onClick={() => setTicketed(opt.value)}
-                  className={`px-3 py-1 rounded-md font-medium transition-colors ${ticketed === opt.value ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"}`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <div className="w-px h-5 bg-gray-200" />
-            {/* Source */}
-            <div className="flex gap-1 bg-gray-100 rounded-lg p-1 text-sm">
-              {(["all", "teams", "email", "github"] as const).map((s) => (
-                <button
-                  key={s}
-                  onClick={() => setSource(s)}
-                  className={`px-3 py-1 rounded-md font-medium transition-colors ${source === s ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"}`}
-                >
-                  {s === "all" ? "All sources" : s}
-                </button>
-              ))}
-            </div>
-            <div className="w-px h-5 bg-gray-200" />
-            {/* Date range */}
-            <div className="flex items-center gap-2 text-sm">
-              <input
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="border border-gray-200 rounded-lg px-2 py-1 text-gray-700 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
-              />
-              <span className="text-gray-400">→</span>
-              <input
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="border border-gray-200 rounded-lg px-2 py-1 text-gray-700 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
-              />
-              {(dateFrom || dateTo) && (
-                <button
-                  onClick={() => { setDateFrom(""); setDateTo(""); }}
-                  className="text-xs text-gray-400 hover:text-gray-600"
-                >✕</button>
-              )}
-            </div>
+    <div className="flex flex-col h-full overflow-hidden">
+      {/* Page header */}
+      <div className="bg-white border-b border-zinc-200 px-6 py-4 shrink-0">
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <h1 className="text-lg font-semibold text-zinc-900">Signals</h1>
+            <p className="text-xs text-zinc-400">{signals.length} signals detected</p>
           </div>
         </div>
 
-        {error && <p className="text-sm text-red-600 mb-4">{error}</p>}
+        {/* Filters row */}
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Ticketed */}
+          <div className="flex gap-1 bg-zinc-100 rounded-full p-0.5">
+            {([{ label: "All", value: undefined }, { label: "Ticketed", value: true }, { label: "Unticketed", value: false }] as const).map((opt) => (
+              <button key={String(opt.value)} onClick={() => setTicketed(opt.value)}
+                className={cn(toggleBtn, ticketed === opt.value ? activeToggle : inactiveToggle)}>
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="w-px h-5 bg-zinc-200" />
+
+          {/* Source */}
+          <div className="flex gap-1 bg-zinc-100 rounded-full p-0.5">
+            {(["all", "teams", "email", "github"] as const).map((s) => (
+              <button key={s} onClick={() => setSource(s)}
+                className={cn(toggleBtn, source === s ? activeToggle : inactiveToggle)}>
+                {s === "all" ? "All" : s}
+              </button>
+            ))}
+          </div>
+
+          <div className="w-px h-5 bg-zinc-200" />
+
+          {/* Date */}
+          <div className="flex items-center gap-2 text-sm">
+            <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)}
+              className="border border-zinc-200 rounded-lg px-2 py-1 text-xs text-zinc-700 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+            <span className="text-zinc-300">–</span>
+            <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)}
+              className="border border-zinc-200 rounded-lg px-2 py-1 text-xs text-zinc-700 focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+            {(dateFrom || dateTo) && (
+              <button onClick={() => { setDateFrom(""); setDateTo(""); }} className="text-xs text-zinc-400 hover:text-zinc-600">✕</button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Signal list */}
+      <div className="flex-1 overflow-y-auto px-6 py-4">
+        {error && <p className="text-sm text-red-500 mb-4">{error}</p>}
 
         {loading ? (
-          <div className="text-center py-16 text-gray-400">Loading signals…</div>
+          <div className="text-center py-16 text-zinc-400">Loading signals…</div>
         ) : signals.length === 0 ? (
-          <div className="text-center py-16 text-gray-400">No signals found.</div>
+          <div className="text-center py-16 text-zinc-400">No signals found.</div>
         ) : (
           <div className="space-y-2">
             {signals.map((sig) => {
               const summary = typeof sig.metadata?.summary === "string" ? sig.metadata.summary : null;
               const isOpen = expanded === sig.id;
               const src = sourceTag(sig);
+              const msgDate = sig.metadata.messageDate ?? sig.metadata.mergedAt ?? sig.metadata.authorDate ?? sig.createdAt;
+
               return (
-                <div key={sig.id} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+                <div key={sig.id} className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                   <button
                     onClick={() => setExpanded(isOpen ? null : sig.id)}
-                    className="w-full text-left px-4 py-3"
+                    className="w-full text-left px-4 py-3 hover:bg-zinc-50 transition-colors"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-medium text-gray-900">{sig.topic}</span>
-                          {sig.ticketId && <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded font-medium">ticketed</span>}
-                          {sig.notes && <span className="text-xs bg-amber-50 text-amber-600 px-2 py-0.5 rounded">has notes</span>}
+                        <div className="flex items-center gap-2 flex-wrap mb-1">
+                          <span className="text-sm font-semibold text-zinc-900">{sig.topic}</span>
+                          {sig.ticketId && (
+                            <span className="text-xs bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full font-medium">ticketed</span>
+                          )}
+                          {sig.notes && (
+                            <StickyNote size={12} className="text-amber-500" />
+                          )}
                         </div>
                         {summary && (
-                          <p className="text-xs text-gray-500 mt-1 line-clamp-2 text-left">{summary}</p>
+                          <p className="text-xs text-zinc-500 line-clamp-2 text-left">{summary}</p>
                         )}
                       </div>
-                      <div className="flex items-center gap-2 shrink-0 mt-0.5">
-                        <ConfidenceBadge value={sig.confidence} />
-                        <span className="text-xs text-gray-400">
-                          {new Date(String(sig.metadata.messageDate ?? sig.metadata.mergedAt ?? sig.metadata.authorDate ?? sig.createdAt)).toLocaleDateString()}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3 mt-2">
-                      <SourceTag tag={src} />
-                      <div className="flex items-center gap-1">
-                        <span className="text-xs text-gray-400">urgency</span>
-                        <UrgencyBar value={sig.urgency} />
+                      <div className="flex flex-col items-end gap-1.5 shrink-0">
+                        <div className="flex items-center gap-2">
+                          <ConfidenceBadge value={sig.confidence} />
+                          <span className="text-xs text-zinc-400">
+                            {new Date(String(msgDate)).toLocaleDateString()}
+                          </span>
+                          {isOpen ? <ChevronUp size={14} className="text-zinc-400" /> : <ChevronDown size={14} className="text-zinc-400" />}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <SourceTag tag={src} />
+                          <UrgencyBar value={sig.urgency} />
+                        </div>
                       </div>
                     </div>
                   </button>
 
                   {isOpen && (
-                    <div className="border-t border-gray-100 px-4 py-3 bg-gray-50 space-y-3">
+                    <div className="border-t border-zinc-100 px-4 py-4 bg-zinc-50 space-y-4">
                       {summary && (
                         <div>
-                          <p className="text-xs font-medium text-gray-500 uppercase mb-1">Summary</p>
-                          <p className="text-sm text-gray-800">{summary}</p>
+                          <p className="text-xs font-medium text-zinc-400 uppercase tracking-wide mb-1">Summary</p>
+                          <p className="text-sm text-zinc-800 leading-relaxed">{summary}</p>
                         </div>
                       )}
 
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
-                        {!!sig.metadata.repo && <span><span className="font-medium">Repo:</span> {String(sig.metadata.repo)}</span>}
-                        {!!sig.metadata.author && <span><span className="font-medium">Author:</span> {String(sig.metadata.author)}</span>}
+                      <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-zinc-500">
+                        {!!sig.metadata.repo && <span><span className="text-zinc-400">Repo:</span> {String(sig.metadata.repo)}</span>}
+                        {!!sig.metadata.author && <span><span className="text-zinc-400">Author:</span> {String(sig.metadata.author)}</span>}
                         {!!(sig.metadata.mergedAt ?? sig.metadata.authorDate ?? sig.metadata.messageDate) && (
-                          <span><span className="font-medium">Date:</span> {new Date(String(sig.metadata.mergedAt ?? sig.metadata.authorDate ?? sig.metadata.messageDate)).toLocaleDateString()}</span>
+                          <span><span className="text-zinc-400">Date:</span> {new Date(String(sig.metadata.mergedAt ?? sig.metadata.authorDate ?? sig.metadata.messageDate)).toLocaleDateString()}</span>
                         )}
-                        {!!sig.metadata.chatLabel && <span><span className="font-medium">Chat:</span> {String(sig.metadata.chatLabel)}</span>}
-                        {!!sig.metadata.from && <span><span className="font-medium">From:</span> {String(sig.metadata.from)}</span>}
-                        {!!sig.metadata.subject && <span><span className="font-medium">Subject:</span> {String(sig.metadata.subject)}</span>}
-                        {!!sig.entry?.title && <span><span className="font-medium">Entry:</span> {sig.entry.title}</span>}
+                        {!!sig.metadata.chatLabel && <span><span className="text-zinc-400">Chat:</span> {String(sig.metadata.chatLabel)}</span>}
+                        {!!sig.metadata.from && <span><span className="text-zinc-400">From:</span> {String(sig.metadata.from)}</span>}
+                        {!!sig.metadata.subject && <span><span className="text-zinc-400">Subject:</span> {String(sig.metadata.subject)}</span>}
+                        {!!sig.entry?.title && <span><span className="text-zinc-400">Entry:</span> {sig.entry.title}</span>}
                       </div>
 
                       {!!(sig.metadata.prUrl ?? sig.metadata.url) && (
-                        <div className="text-xs">
-                          <a
-                            href={String(sig.metadata.prUrl ?? sig.metadata.url)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-blue-500 hover:text-blue-700 hover:underline"
-                          >
-                            {sig.metadata.prUrl ? `View PR #${String(sig.metadata.prNumber ?? "")}` : `View commit ${String(sig.metadata.sha ?? "").slice(0, 7)}`} →
-                          </a>
-                        </div>
+                        <a
+                          href={String(sig.metadata.prUrl ?? sig.metadata.url)}
+                          target="_blank" rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800"
+                        >
+                          {sig.metadata.prUrl
+                            ? `View PR #${String(sig.metadata.prNumber ?? "")}`
+                            : `View commit ${String(sig.metadata.sha ?? "").slice(0, 7)}`}
+                          <ExternalLink size={11} />
+                        </a>
                       )}
 
                       <NotesEditor
@@ -287,27 +253,20 @@ export default function SignalsPage() {
                         onSaved={(notes) => setSignals((ss) => ss.map((s) => s.id === sig.id ? { ...s, notes } : s))}
                       />
 
-                      {!sig.ticketId && (
-                        <div className="pt-1 border-t border-gray-100">
+                      <div className="flex items-center gap-3 pt-1 border-t border-zinc-200">
+                        {!sig.ticketId ? (
                           <button
                             onClick={() => setTicketModal(sig)}
-                            className="text-xs px-3 py-1.5 rounded-lg bg-gray-900 text-white hover:bg-gray-700"
+                            className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-zinc-900 text-white hover:bg-zinc-700 transition-colors"
                           >
-                            Create ticket →
+                            <Ticket size={12} /> Create ticket
                           </button>
-                        </div>
-                      )}
-
-                      {sig.ticketId && (
-                        <div className="pt-1 border-t border-gray-100">
-                          <Link
-                            to={`/tickets/${sig.ticketId}`}
-                            className="text-xs text-blue-600 hover:text-blue-800 hover:underline"
-                          >
+                        ) : (
+                          <Link to="/tickets" className="inline-flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800">
                             View ticket →
                           </Link>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
