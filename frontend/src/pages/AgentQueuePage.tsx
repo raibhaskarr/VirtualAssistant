@@ -77,13 +77,14 @@ function parseClaudeOutput(stdout: string): { result: string | null; liveText: s
   return { result, liveText: textParts.join("\n"), raw: stdout };
 }
 
-function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: () => void }) {
+function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: string) => void }) {
   const isRunning = run.status === "RUNNING";
   const isPlan = run.phase === "plan";
   const isPlanDone = isPlan && run.status === "SUCCEEDED";
   const [logsOpen, setLogsOpen] = useState(isRunning || isPlanDone);
   const [rawOpen, setRawOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [approvalComment, setApprovalComment] = useState("");
   const logRef = useRef<HTMLPreElement>(null);
   const durationSec = run.durationMs != null ? (run.durationMs / 1000).toFixed(1) : null;
   const { result: planResult, liveText, raw } = parseClaudeOutput(run.stdout);
@@ -141,14 +142,23 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: () => void }) 
                   ? <span className="text-zinc-400 italic">Working…<span className="animate-pulse"> ▊</span></span>
                   : <span className="text-zinc-400 italic">No proposal returned.</span>}
               </div>
-              {/* Approve button */}
+              {/* Comment + approve */}
               {isPlanDone && onApprove && (
-                <button
-                  onClick={onApprove}
-                  className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium transition-colors"
-                >
-                  <CheckCircle size={12} /> Approve & Implement
-                </button>
+                <div className="space-y-2 pt-1">
+                  <textarea
+                    className="w-full border border-zinc-200 rounded-lg px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white"
+                    rows={3}
+                    placeholder="Answer Claude's question or add feedback before implementing (optional)…"
+                    value={approvalComment}
+                    onChange={(e) => setApprovalComment(e.target.value)}
+                  />
+                  <button
+                    onClick={() => onApprove(approvalComment)}
+                    className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium transition-colors"
+                  >
+                    <CheckCircle size={12} /> Approve & Implement
+                  </button>
+                </div>
               )}
               {/* Raw JSON toggle */}
               {planResult && (
@@ -399,10 +409,10 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     return () => { clearInterval(id); setPolling(false); };
   }, [task.status, onRefresh]);
 
-  const handleApprove = async () => {
+  const handleApprove = async (comment: string) => {
     setApproving(true);
     try {
-      const { task: updated } = await api.approveAgentTask(task.id);
+      const { task: updated } = await api.approveAgentTask(task.id, comment || undefined);
       onTaskUpdated(updated);
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to approve");

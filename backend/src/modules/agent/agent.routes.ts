@@ -96,7 +96,8 @@ agentRouter.get("/agent/tasks/:id", async (req: Request, res: Response, next: Ne
 // Approve a plan run → triggers implement runs on the same task
 agentRouter.post("/agent/tasks/:id/approve", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const task = await approveAgentTask(req.params.id, req.user!.id);
+    const comment = typeof req.body?.comment === "string" ? req.body.comment.trim() : undefined;
+    const task = await approveAgentTask(req.params.id, req.user!.id, comment || undefined);
     res.json({ task });
   } catch (err) {
     next(err);

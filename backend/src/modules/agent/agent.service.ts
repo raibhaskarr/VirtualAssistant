@@ -242,7 +242,7 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
   }
 }
 
-export async function approveAgentTask(taskId: string, userId: string): Promise<TaskWithRuns> {
+export async function approveAgentTask(taskId: string, userId: string, userFeedback?: string): Promise<TaskWithRuns> {
   const task = await prisma.agentTask.findFirst({ where: { id: taskId, userId }, include: { runs: true } });
   if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
 
@@ -261,10 +261,16 @@ export async function approveAgentTask(taskId: string, userId: string): Promise<
     include: { runs: { orderBy: { createdAt: "asc" } } },
   });
 
-  logger.info({ taskId, agents }, "agent task approved — dispatching implement runs");
+  logger.info({ taskId, agents, hasFeedback: !!userFeedback }, "agent task approved — dispatching implement runs");
+
+  // Append user's feedback/answer to the description so Claude sees it during implement.
+  // We do this in-memory only — the original task.description in DB stays intact.
+  const descriptionWithFeedback = userFeedback
+    ? `${task.description}\n\n---\n**User response to plan:**\n${userFeedback}`
+    : task.description;
 
   const newRuns = updated.runs.filter((r) => r.phase === "implement" && r.status === "PENDING");
-  dispatchTask({ ...updated, runs: newRuns }).catch((err) => {
+  dispatchTask({ ...updated, description: descriptionWithFeedback, runs: newRuns }).catch((err) => {
     logger.error({ err, taskId }, "implement dispatch crashed");
   });
 

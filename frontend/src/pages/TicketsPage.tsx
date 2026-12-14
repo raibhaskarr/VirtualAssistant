@@ -285,6 +285,7 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
   const [form, setForm] = useState({ repoPath: "", agents: ["claude-code"] as AgentName[] });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [approvalComments, setApprovalComments] = useState<Record<string, string>>({});
 
   const loadTasks = useCallback(async () => {
     try {
@@ -494,21 +495,31 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
                   </div>
                 )}
 
-                <div className="border-t border-zinc-100 px-3 py-1.5 flex items-center gap-3">
+                <div className="border-t border-zinc-100 px-3 py-2 space-y-2">
                   {awaitingApproval && (
-                    <button
-                      onClick={async () => {
-                        try {
-                          const { task: updated } = await api.approveAgentTask(task.id);
-                          setTasks((prev) => prev.map((t) => t.id === updated.id ? updated : t));
-                        } catch (err) {
-                          alert(err instanceof Error ? err.message : "Failed to approve");
-                        }
-                      }}
-                      className="flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg transition-colors"
-                    >
-                      <CheckCircle size={11} /> Approve & Implement
-                    </button>
+                    <div className="space-y-1.5">
+                      <textarea
+                        className="w-full border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white"
+                        rows={2}
+                        placeholder="Answer Claude's question or add feedback (optional)…"
+                        value={approvalComments[task.id] ?? ""}
+                        onChange={(e) => setApprovalComments((prev) => ({ ...prev, [task.id]: e.target.value }))}
+                      />
+                      <button
+                        onClick={async () => {
+                          try {
+                            const comment = approvalComments[task.id];
+                            const { task: updated } = await api.approveAgentTask(task.id, comment || undefined);
+                            setTasks((prev) => prev.map((t) => t.id === updated.id ? updated : t));
+                          } catch (err) {
+                            alert(err instanceof Error ? err.message : "Failed to approve");
+                          }
+                        }}
+                        className="flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg transition-colors"
+                      >
+                        <CheckCircle size={11} /> Approve & Implement
+                      </button>
+                    </div>
                   )}
                   <button
                     onClick={() => navigate("/agent-queue")}

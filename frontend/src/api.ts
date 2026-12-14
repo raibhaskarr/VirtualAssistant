@@ -206,8 +206,11 @@ export const api = {
   createAgentTask: (data: { title: string; description: string; repoPath: string; agents: AgentName[]; phase?: "plan" | "implement"; sourceEntryId?: string; ticketId?: string }) =>
     request<{ task: AgentTask }>("/agent/tasks", { method: "POST", body: JSON.stringify(data) }),
 
-  approveAgentTask: (taskId: string) =>
-    request<{ task: AgentTask }>(`/agent/tasks/${taskId}/approve`, { method: "POST" }),
+  approveAgentTask: (taskId: string, comment?: string) =>
+    request<{ task: AgentTask }>(`/agent/tasks/${taskId}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ comment: comment ?? "" }),
+    }),
 
   listAgentTasks: () => request<{ tasks: AgentTask[] }>("/agent/tasks"),
 
