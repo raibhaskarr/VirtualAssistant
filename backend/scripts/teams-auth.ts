@@ -31,7 +31,8 @@ if (!tenantId || !clientId || !clientSecret) {
 }
 
 const SCOPES = [
-  "https://graph.microsoft.com/Chat.Read",
+  "https://graph.microsoft.com/Chat.ReadWrite",
+  "https://graph.microsoft.com/Chat.Create",
   "https://graph.microsoft.com/ChannelMessage.Read.All",
   "https://graph.microsoft.com/Team.ReadBasic.All",
   "https://graph.microsoft.com/User.Read",
