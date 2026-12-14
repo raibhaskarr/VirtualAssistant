@@ -218,6 +218,12 @@ export const api = {
 
   listTicketAgentTasks: (ticketId: string) => request<{ tasks: AgentTask[] }>(`/agent/tasks/by-ticket/${ticketId}`),
 
+  createAgentTaskPr: (taskId: string, data: { title: string; body?: string; baseBranch: string; reviewers?: string[] }) =>
+    request<{ prUrl: string; prNumber: number; branchName: string }>(`/agent/tasks/${taskId}/pr`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+
   listAgentRepos: () => request<{ repos: { name: string; path: string; remoteUrl: string | null }[] }>("/agent/repos"),
 
   listTickets: (filters?: { status?: TicketStatus; issueType?: TicketIssueType; limit?: number }) => {

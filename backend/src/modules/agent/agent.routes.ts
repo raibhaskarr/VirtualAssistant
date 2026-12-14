@@ -4,7 +4,7 @@ import os from "node:os";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { requireAuth } from "../../middleware/requireAuth";
-import { createAgentTask, approveAgentTask, getAgentTask, listAgentTasksForTicket, listAgentTasks, SUPPORTED_AGENTS } from "./agent.service";
+import { createAgentTask, approveAgentTask, getAgentTask, listAgentTasksForTicket, listAgentTasks, createPrForTask, SUPPORTED_AGENTS } from "./agent.service";
 
 export const agentRouter = Router();
 
@@ -99,6 +99,27 @@ agentRouter.post("/agent/tasks/:id/approve", async (req: Request, res: Response,
     const comment = typeof req.body?.comment === "string" ? req.body.comment.trim() : undefined;
     const task = await approveAgentTask(req.params.id, req.user!.id, comment || undefined);
     res.json({ task });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Create a GitHub PR from a succeeded implement run
+agentRouter.post("/agent/tasks/:id/pr", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { title, body, baseBranch, reviewers } = req.body as {
+      title?: string; body?: string; baseBranch?: string; reviewers?: string[];
+    };
+    if (!title?.trim() || !baseBranch?.trim()) {
+      return res.status(400).json({ error: "title and baseBranch are required." });
+    }
+    const result = await createPrForTask(req.params.id, req.user!.id, {
+      title: title.trim(),
+      body: body?.trim(),
+      baseBranch: baseBranch.trim(),
+      reviewers: Array.isArray(reviewers) ? reviewers.filter(Boolean) : [],
+    });
+    res.status(201).json(result);
   } catch (err) {
     next(err);
   }

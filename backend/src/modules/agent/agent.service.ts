@@ -226,6 +226,13 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       },
     });
 
+    // Push implement branch to remote so a PR can be created after cleanup.
+    if (result.success && (run.phase as AgentRunPhase) === "implement") {
+      await execAsync(`git -C "${worktreePath}" push origin "${branchName}" --force-with-lease`)
+        .then(() => logger.info({ runId: run.id, branchName }, "implement branch pushed to remote"))
+        .catch((err) => logger.warn({ err, branchName }, "branch push failed — PR creation will not be available"));
+    }
+
     logger.info({ runId: run.id, agent: run.agent, success: result.success }, "agent run done");
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -236,10 +243,84 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
   } finally {
     const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
       : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+    // deleteBranch removes the local branch; the remote branch pushed above is unaffected.
     await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: branchName }).catch((err) => {
       logger.warn({ err, worktreePath }, "worktree cleanup failed — manual cleanup may be needed");
     });
   }
+}
+
+function extractOwnerRepo(repoPath: string, remoteUrl: string | null): string | null {
+  const url = repoPath.startsWith("https://github.com/") ? repoPath : (remoteUrl ?? "");
+  const m = url.match(/github\.com[/:]([^/]+\/[^/.]+)/);
+  return m ? m[1] : null;
+}
+
+export async function createPrForTask(
+  taskId: string,
+  userId: string,
+  options: { title: string; body?: string; baseBranch: string; reviewers?: string[] }
+): Promise<{ prUrl: string; prNumber: number; branchName: string }> {
+  const task = await prisma.agentTask.findFirst({
+    where: { id: taskId, userId },
+    include: { runs: { orderBy: { createdAt: "asc" } } },
+  });
+  if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
+
+  const implementRun = task.runs.find((r) => r.phase === "implement" && r.status === "SUCCEEDED");
+  if (!implementRun) throw Object.assign(new Error("No succeeded implement run found"), { statusCode: 400 });
+
+  const branchName = `va-${task.id.slice(0, 8)}-${implementRun.agent}`;
+
+  // Resolve remote URL for local repo paths
+  let remoteUrl: string | null = null;
+  if (!task.repoPath.startsWith("https://")) {
+    const localPath = fs.existsSync(task.repoPath) ? task.repoPath
+      : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+    const { stdout } = await execAsync(`git -C "${localPath}" remote get-url origin`).catch(() => ({ stdout: "" }));
+    remoteUrl = stdout.trim().replace(/^git@github\.com:/, "https://github.com/").replace(/\.git$/, "") || null;
+  }
+
+  const ownerRepo = extractOwnerRepo(task.repoPath, remoteUrl);
+  if (!ownerRepo) throw Object.assign(new Error("Repository is not on GitHub — cannot create PR"), { statusCode: 400 });
+
+  const token = process.env["GITHUB_TOKEN"];
+  if (!token) throw Object.assign(new Error("GITHUB_TOKEN not configured on server"), { statusCode: 500 });
+
+  const ghHeaders = {
+    "Authorization": `Bearer ${token}`,
+    "Content-Type": "application/json",
+    "Accept": "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+
+  const prRes = await fetch(`https://api.github.com/repos/${ownerRepo}/pulls`, {
+    method: "POST",
+    headers: ghHeaders,
+    body: JSON.stringify({ title: options.title, body: options.body ?? "", head: branchName, base: options.baseBranch }),
+  });
+  if (!prRes.ok) {
+    const e = await prRes.json().catch(() => ({})) as { message?: string };
+    throw Object.assign(new Error(e.message ?? `GitHub API ${prRes.status}`), { statusCode: 422 });
+  }
+  const pr = await prRes.json() as { html_url: string; number: number };
+
+  if (options.reviewers && options.reviewers.length > 0) {
+    await fetch(`https://api.github.com/repos/${ownerRepo}/pulls/${pr.number}/requested_reviewers`, {
+      method: "POST", headers: ghHeaders,
+      body: JSON.stringify({ reviewers: options.reviewers }),
+    }).catch((err) => logger.warn({ err }, "reviewer assignment failed"));
+  }
+
+  if (task.ticketId) {
+    await prisma.ticket.update({
+      where: { id: task.ticketId },
+      data: { linkedPrUrl: pr.html_url, linkedBranch: branchName },
+    }).catch((err) => logger.warn({ err }, "failed to link PR to ticket"));
+  }
+
+  logger.info({ taskId, prUrl: pr.html_url, ownerRepo, branchName }, "PR created");
+  return { prUrl: pr.html_url, prNumber: pr.number, branchName };
 }
 
 export async function approveAgentTask(taskId: string, userId: string, userFeedback?: string): Promise<TaskWithRuns> {

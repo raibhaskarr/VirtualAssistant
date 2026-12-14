@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { api, type AgentTask, type AgentRun, type AgentName } from "../api";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, CheckCircle, FlaskConical } from "lucide-react";
+import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, CheckCircle, FlaskConical, GitPullRequest, ExternalLink } from "lucide-react";
 
 const AGENT_OPTIONS: { value: AgentName; label: string; color: string }[] = [
   { value: "claude-code", label: "Claude Code", color: "bg-orange-100 text-orange-700" },
@@ -396,6 +396,96 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
   );
 }
 
+// ── PR creation panel ─────────────────────────────────────────────────────────
+
+function PrPanel({ task }: { task: AgentTask }) {
+  const implementRun = task.runs.find((r) => r.phase === "implement" && r.status === "SUCCEEDED");
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ title: task.title, body: "", baseBranch: "main", reviewers: "" });
+  const [submitting, setSubmitting] = useState(false);
+  const [prUrl, setPrUrl] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  if (!implementRun) return null;
+
+  const inp = "w-full border border-zinc-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300 text-zinc-800";
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError("");
+    try {
+      const reviewers = form.reviewers.split(",").map((r) => r.trim()).filter(Boolean);
+      const { prUrl: url } = await api.createAgentTaskPr(task.id, {
+        title: form.title.trim(),
+        body: form.body.trim() || undefined,
+        baseBranch: form.baseBranch.trim(),
+        reviewers,
+      });
+      setPrUrl(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create PR.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (prUrl) {
+    return (
+      <div className="mx-5 my-3 border border-emerald-200 bg-emerald-50 rounded-xl p-4 flex items-center gap-3">
+        <CheckCircle size={16} className="text-emerald-600 shrink-0" />
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-emerald-800">PR created</p>
+          <a href={prUrl} target="_blank" rel="noreferrer" className="text-xs text-emerald-700 hover:underline flex items-center gap-1 truncate">
+            {prUrl.replace("https://github.com/", "github.com/")} <ExternalLink size={10} />
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-5 my-3 border border-zinc-200 rounded-xl overflow-hidden">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="flex items-center gap-2 w-full px-4 py-3 text-sm font-medium text-zinc-700 hover:bg-zinc-50 transition-colors"
+      >
+        <GitPullRequest size={14} className="text-indigo-500" />
+        Create Pull Request
+        {open ? <ChevronUp size={14} className="ml-auto" /> : <ChevronDown size={14} className="ml-auto" />}
+      </button>
+      {open && (
+        <form onSubmit={handleCreate} className="border-t border-zinc-100 px-4 py-4 space-y-3 bg-zinc-50">
+          <div>
+            <label className="block text-xs font-medium text-zinc-500 mb-1">PR title *</label>
+            <input className={inp} value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} required />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-500 mb-1">Description</label>
+            <textarea className={cn(inp, "resize-none")} rows={3} placeholder="Optional PR description…"
+              value={form.body} onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))} />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-zinc-500 mb-1">Base branch *</label>
+              <input className={inp} value={form.baseBranch} onChange={(e) => setForm((f) => ({ ...f, baseBranch: e.target.value }))} placeholder="main" required />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-zinc-500 mb-1">Reviewers</label>
+              <input className={inp} value={form.reviewers} onChange={(e) => setForm((f) => ({ ...f, reviewers: e.target.value }))} placeholder="github-username, …" />
+            </div>
+          </div>
+          {error && <p className="text-xs text-red-600">{error}</p>}
+          <button type="submit" disabled={submitting || !form.title.trim() || !form.baseBranch.trim()}
+            className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-lg font-medium transition-colors">
+            <GitPullRequest size={12} /> {submitting ? "Creating…" : "Create PR"}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 // ── Detail panel ──────────────────────────────────────────────────────────────
 
 function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentTask; onClose: () => void; onRefresh: () => void; onTaskUpdated: (t: AgentTask) => void }) {
@@ -460,6 +550,8 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
           ))
           )}
         </div>
+
+        <PrPanel task={task} />
       </div>
     </div>
   );
