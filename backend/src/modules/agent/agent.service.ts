@@ -34,6 +34,7 @@ export interface CreateAgentTaskInput {
   repoPath: string;
   agents: AgentName[];
   sourceEntryId?: string;
+  ticketId?: string;
 }
 
 export async function createAgentTask(input: CreateAgentTaskInput): Promise<TaskWithRuns> {
@@ -52,6 +53,7 @@ export async function createAgentTask(input: CreateAgentTaskInput): Promise<Task
       description: input.description,
       repoPath: input.repoPath,
       sourceEntryId: input.sourceEntryId ?? null,
+      ticketId: input.ticketId ?? null,
       status: "PENDING",
       runs: { create: validAgents.map((agent) => ({ agent, status: "PENDING" })) },
     },
@@ -144,6 +146,14 @@ export async function listAgentTasks(userId: string): Promise<TaskWithRuns[]> {
     include: { runs: { orderBy: { createdAt: "asc" } } },
     orderBy: { createdAt: "desc" },
     take: 50,
+  });
+}
+
+export async function listAgentTasksForTicket(ticketId: string, userId: string): Promise<TaskWithRuns[]> {
+  return prisma.agentTask.findMany({
+    where: { ticketId, userId },
+    include: { runs: { orderBy: { createdAt: "asc" } } },
+    orderBy: { createdAt: "desc" },
   });
 }
 

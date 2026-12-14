@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from "react";
+import { Link } from "react-router-dom";
 import { api, type AgentTask, type AgentRun, type AgentName } from "../api";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot } from "lucide-react";
+import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket } from "lucide-react";
 
 const AGENT_OPTIONS: { value: AgentName; label: string; color: string }[] = [
   { value: "claude-code", label: "Claude Code", color: "bg-orange-100 text-orange-700" },
@@ -139,6 +140,11 @@ function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: bool
         <div className="flex-1 min-w-0">
           <p className={cn("text-sm font-medium truncate", selected ? "text-indigo-900" : "text-zinc-800")}>{task.title}</p>
           <p className="text-xs text-zinc-400 truncate mt-0.5">{task.repoPath}</p>
+          {task.ticketId && (
+            <Link to="/tickets" className="inline-flex items-center gap-1 text-xs text-indigo-500 hover:text-indigo-700 mt-0.5">
+              <Ticket size={10} /> From ticket
+            </Link>
+          )}
         </div>
         <StatusBadge status={task.status} />
       </div>

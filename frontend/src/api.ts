@@ -169,6 +169,7 @@ export interface AgentTask {
   description: string;
   repoPath: string;
   sourceEntryId: string | null;
+  ticketId: string | null;
   status: AgentTaskStatus;
   createdAt: string;
   updatedAt: string;
@@ -201,12 +202,16 @@ export const api = {
 
   listRecent: (limit = 20) => request<{ entries: Entry[] }>(`/entries?limit=${limit}`),
 
-  createAgentTask: (data: { title: string; description: string; repoPath: string; agents: AgentName[]; sourceEntryId?: string }) =>
+  createAgentTask: (data: { title: string; description: string; repoPath: string; agents: AgentName[]; sourceEntryId?: string; ticketId?: string }) =>
     request<{ task: AgentTask }>("/agent/tasks", { method: "POST", body: JSON.stringify(data) }),
 
   listAgentTasks: () => request<{ tasks: AgentTask[] }>("/agent/tasks"),
 
   getAgentTask: (id: string) => request<{ task: AgentTask }>(`/agent/tasks/${id}`),
+
+  listTicketAgentTasks: (ticketId: string) => request<{ tasks: AgentTask[] }>(`/agent/tasks/by-ticket/${ticketId}`),
+
+  listAgentRepos: () => request<{ repos: { name: string; path: string }[] }>("/agent/repos"),
 
   listTickets: (filters?: { status?: TicketStatus; issueType?: TicketIssueType; limit?: number }) => {
     const params = new URLSearchParams();

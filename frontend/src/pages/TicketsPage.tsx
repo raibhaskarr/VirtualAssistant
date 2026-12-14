@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
-import { api, type Ticket, type TicketComment, type TicketStatus, type TicketPriority, type TicketIssueType, type TodoItem } from "../api";
+import { useNavigate } from "react-router-dom";
+import { api, type Ticket, type TicketComment, type TicketStatus, type TicketPriority, type TicketIssueType, type TodoItem, type AgentTask, type AgentName } from "../api";
 import { TRADESOCIO_REPOS, repoFromLabels, repoToLabel } from "../lib/repos";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, Bug, Star, Zap, ClipboardList, Wrench, CheckSquare } from "lucide-react";
+import { Plus, X, ChevronDown, Bug, Star, Zap, ClipboardList, Wrench, CheckSquare, Bot, Play, RefreshCw, Terminal, ChevronRight } from "lucide-react";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -266,6 +267,200 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: Ticket) => void; o
   );
 }
 
+// ── Agent section ─────────────────────────────────────────────────────────────
+
+const STATUS_RUN_COLOR: Record<string, string> = {
+  PENDING:   "bg-zinc-100 text-zinc-600",
+  RUNNING:   "bg-blue-100 text-blue-700",
+  DONE:      "bg-emerald-100 text-emerald-700",
+  SUCCEEDED: "bg-emerald-100 text-emerald-700",
+  FAILED:    "bg-red-100 text-red-700",
+};
+
+function AgentSection({ ticket }: { ticket: Ticket }) {
+  const navigate = useNavigate();
+  const [tasks, setTasks] = useState<AgentTask[]>([]);
+  const [repos, setRepos] = useState<{ name: string; path: string }[]>([]);
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({ repoPath: "", agents: ["claude-code"] as AgentName[] });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  const loadTasks = useCallback(async () => {
+    try {
+      const { tasks: t } = await api.listTicketAgentTasks(ticket.id);
+      setTasks(t);
+    } catch {}
+  }, [ticket.id]);
+
+  useEffect(() => {
+    loadTasks();
+    api.listAgentRepos().then(({ repos: r }) => {
+      setRepos(r);
+      if (r.length > 0) setForm((f) => ({ ...f, repoPath: r[0].path }));
+    }).catch(() => {});
+  }, [loadTasks]);
+
+  // Poll while any task is running
+  useEffect(() => {
+    const hasRunning = tasks.some((t) => t.status === "RUNNING" || t.status === "PENDING");
+    if (!hasRunning) return;
+    const id = setInterval(loadTasks, 5000);
+    return () => clearInterval(id);
+  }, [tasks, loadTasks]);
+
+  const handleStart = async () => {
+    if (!form.repoPath) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const instructions = [
+        ticket.title,
+        ticket.body ?? "",
+        ticket.labels.length ? `Labels: ${ticket.labels.join(", ")}` : "",
+      ].filter(Boolean).join("\n\n");
+
+      const { task } = await api.createAgentTask({
+        title: ticket.title,
+        description: instructions,
+        repoPath: form.repoPath,
+        agents: form.agents,
+        ticketId: ticket.id,
+      });
+      setTasks((prev) => [task, ...prev]);
+      setShowForm(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start agent.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const inp = "w-full border border-zinc-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300";
+
+  return (
+    <div className="px-5 py-4 border-t border-zinc-100">
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-2">
+          <Bot size={14} className="text-indigo-500" />
+          <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wide">Agent Runs</p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button onClick={loadTasks} className="p-1 text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100 rounded transition-colors" title="Refresh">
+            <RefreshCw size={12} />
+          </button>
+          {!showForm && (
+            <button
+              onClick={() => setShowForm(true)}
+              className="flex items-center gap-1 text-xs px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition-colors font-medium"
+            >
+              <Play size={11} /> Start
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Launch form */}
+      {showForm && (
+        <div className="bg-zinc-50 rounded-xl border border-zinc-200 p-4 mb-3 space-y-3">
+          <div>
+            <label className="block text-xs font-medium text-zinc-500 mb-1">Repository</label>
+            {repos.length > 0 ? (
+              <select value={form.repoPath} onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} className={inp}>
+                {repos.map((r) => <option key={r.path} value={r.path}>{r.name} — {r.path}</option>)}
+                <option value="">Other (enter below)</option>
+              </select>
+            ) : (
+              <input className={inp} placeholder="/home/tsadmin/tradesocio/YourRepo" value={form.repoPath}
+                onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} />
+            )}
+            {form.repoPath === "" && repos.length > 0 && (
+              <input className={cn(inp, "mt-2")} placeholder="Enter repo path manually" value=""
+                onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} />
+            )}
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-500 mb-1">Agent</label>
+            <div className="flex gap-2">
+              {(["claude-code", "codex", "gemini-cli"] as AgentName[]).map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, agents: [a] }))}
+                  className={cn(
+                    "text-xs px-3 py-1.5 rounded-full border transition-colors font-medium",
+                    form.agents[0] === a ? "bg-indigo-600 text-white border-indigo-600" : "border-zinc-200 text-zinc-500 hover:border-zinc-400"
+                  )}
+                >
+                  {a === "claude-code" ? "Claude Code" : a === "codex" ? "Codex" : "Gemini CLI"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="text-xs text-zinc-400 bg-white border border-zinc-200 rounded-lg px-3 py-2 leading-relaxed max-h-20 overflow-y-auto">
+            <span className="font-medium text-zinc-500">Instructions: </span>
+            {ticket.title}{ticket.body ? ` — ${ticket.body.slice(0, 120)}…` : ""}
+          </div>
+          {error && <p className="text-xs text-red-600">{error}</p>}
+          <div className="flex gap-2">
+            <button
+              onClick={handleStart}
+              disabled={submitting || !form.repoPath}
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-lg font-medium transition-colors"
+            >
+              <Play size={11} /> {submitting ? "Starting…" : "Start agent"}
+            </button>
+            <button onClick={() => setShowForm(false)} className="text-xs px-3 py-1.5 text-zinc-500 hover:bg-zinc-100 rounded-lg transition-colors">
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Task list */}
+      {tasks.length === 0 && !showForm ? (
+        <p className="text-xs text-zinc-400 py-1">No agent runs yet.</p>
+      ) : (
+        <div className="space-y-2">
+          {tasks.map((task) => {
+            const latestRun = task.runs[task.runs.length - 1];
+            const isRunning = task.status === "RUNNING" || task.status === "PENDING";
+            return (
+              <div key={task.id} className="bg-zinc-50 border border-zinc-200 rounded-lg overflow-hidden">
+                <div className="flex items-center gap-2 px-3 py-2">
+                  <Bot size={12} className={cn("shrink-0", isRunning ? "text-blue-500 animate-pulse" : "text-zinc-400")} />
+                  <span className="text-xs text-zinc-700 flex-1 truncate font-medium">{task.title}</span>
+                  <span className={cn("text-xs font-medium px-2 py-0.5 rounded-full shrink-0", STATUS_RUN_COLOR[task.status] ?? STATUS_RUN_COLOR.PENDING)}>
+                    {task.status}
+                  </span>
+                </div>
+                {latestRun && (
+                  <div className="px-3 pb-2 flex items-center gap-2 text-xs text-zinc-400">
+                    <span>{latestRun.agent}</span>
+                    {latestRun.durationMs != null && <span>· {(latestRun.durationMs / 1000).toFixed(1)}s</span>}
+                    {latestRun.changedFiles.length > 0 && (
+                      <span className="text-emerald-600">· {latestRun.changedFiles.length} files changed</span>
+                    )}
+                    {latestRun.error && <span className="text-red-500 truncate">· {latestRun.error}</span>}
+                  </div>
+                )}
+                <div className="border-t border-zinc-100 px-3 py-1.5">
+                  <button
+                    onClick={() => navigate("/agent-queue")}
+                    className="flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800"
+                  >
+                    <Terminal size={11} /> View full logs <ChevronRight size={11} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Ticket detail panel ───────────────────────────────────────────────────────
 
 function DetailPanel({ ticket, onUpdate, onClose }: { ticket: Ticket; onUpdate: (t: Ticket) => void; onClose: () => void }) {
@@ -430,6 +625,8 @@ function DetailPanel({ ticket, onUpdate, onClose }: { ticket: Ticket; onUpdate: 
             </button>
           </form>
         </div>
+
+        <AgentSection ticket={full} />
       </div>
     </div>
   );
