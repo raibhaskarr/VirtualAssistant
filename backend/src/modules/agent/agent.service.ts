@@ -181,7 +181,7 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       if (!dirty) return;
       dirty = false;
       await prisma.agentRun
-        .update({ where: { id: run.id }, data: { stdout: liveStdout.slice(0, 50_000), stderr: liveStderr.slice(0, 10_000) } })
+        .update({ where: { id: run.id }, data: { stdout: liveStdout.slice(0, 200_000), stderr: liveStderr.slice(0, 10_000) } })
         .catch(() => undefined);
     };
 
@@ -204,7 +204,7 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       data: {
         status: result.success ? "SUCCEEDED" : "FAILED",
         exitCode: result.exitCode,
-        stdout: result.stdout.slice(0, 50_000),
+        stdout: result.stdout.slice(0, 200_000),
         stderr: result.stderr.slice(0, 10_000),
         durationMs: result.durationMs,
         changedFiles: result.changedFiles as unknown as never,

@@ -136,8 +136,10 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: () => void }) 
                 {planResult
                   ? planResult
                   : liveText
-                  ? <>{liveText}<span className="animate-pulse text-indigo-400"> ▊</span></>
-                  : <span className="text-zinc-400 italic">Working…<span className="animate-pulse"> ▊</span></span>}
+                  ? <>{liveText}{isRunning && <span className="animate-pulse text-indigo-400"> ▊</span>}</>
+                  : isRunning
+                  ? <span className="text-zinc-400 italic">Working…<span className="animate-pulse"> ▊</span></span>
+                  : <span className="text-zinc-400 italic">No proposal returned.</span>}
               </div>
               {/* Approve button */}
               {isPlanDone && onApprove && (
