@@ -96,6 +96,14 @@ log "build frontend"
 
 # --- 4. Restart the user-systemd service. ---
 log "restarting virtualassistant.service"
+
+# Kill any manually-started (nohup) server holding port 3030 so systemd can bind.
+if fuser 3030/tcp >/dev/null 2>&1; then
+  log "killing process on port 3030 (manual nohup server)"
+  fuser -k 3030/tcp || true
+  sleep 1
+fi
+
 # Reload in case the unit file itself changed in this deploy.
 systemctl --user daemon-reload
 systemctl --user restart virtualassistant
