@@ -294,14 +294,24 @@ export async function createPrForTask(
     "X-GitHub-Api-Version": "2022-11-28",
   };
 
+  // Verify branch exists on remote before attempting PR
+  const branchCheck = await fetch(`https://api.github.com/repos/${ownerRepo}/branches/${encodeURIComponent(branchName)}`, { headers: ghHeaders });
+  if (!branchCheck.ok) {
+    throw Object.assign(
+      new Error(`Branch "${branchName}" not found on GitHub. The implement run may have finished before auto-push was deployed — please re-run the agent task.`),
+      { statusCode: 400 }
+    );
+  }
+
   const prRes = await fetch(`https://api.github.com/repos/${ownerRepo}/pulls`, {
     method: "POST",
     headers: ghHeaders,
     body: JSON.stringify({ title: options.title, body: options.body ?? "", head: branchName, base: options.baseBranch }),
   });
   if (!prRes.ok) {
-    const e = await prRes.json().catch(() => ({})) as { message?: string };
-    throw Object.assign(new Error(e.message ?? `GitHub API ${prRes.status}`), { statusCode: 422 });
+    const e = await prRes.json().catch(() => ({})) as { message?: string; errors?: { message?: string }[] };
+    const detail = e.errors?.map((x) => x.message).filter(Boolean).join("; ");
+    throw Object.assign(new Error(detail ? `${e.message}: ${detail}` : (e.message ?? `GitHub API ${prRes.status}`)), { statusCode: 422 });
   }
   const pr = await prRes.json() as { html_url: string; number: number };
 
@@ -380,4 +390,31 @@ export async function getAgentTask(id: string, userId: string): Promise<TaskWith
     where: { id, userId },
     include: { runs: { orderBy: { createdAt: "asc" } } },
   });
+}
+
+export async function listRepoCollaborators(taskId: string, userId: string): Promise<{ login: string; avatarUrl: string }[]> {
+  const task = await prisma.agentTask.findFirst({ where: { id: taskId, userId } });
+  if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
+
+  const token = process.env["GITHUB_TOKEN"];
+  if (!token) return [];
+
+  const ghHeaders = { "Authorization": `Bearer ${token}`, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+
+  let remoteUrl: string | null = null;
+  if (!task.repoPath.startsWith("https://")) {
+    const localPath = fs.existsSync(task.repoPath) ? task.repoPath
+      : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+    const { stdout } = await execAsync(`git -C "${localPath}" remote get-url origin`).catch(() => ({ stdout: "" }));
+    remoteUrl = stdout.trim().replace(/^git@github\.com:/, "https://github.com/").replace(/\.git$/, "") || null;
+  }
+
+  const ownerRepo = extractOwnerRepo(task.repoPath, remoteUrl);
+  if (!ownerRepo) return [];
+
+  const res = await fetch(`https://api.github.com/repos/${ownerRepo}/collaborators?per_page=100`, { headers: ghHeaders });
+  if (!res.ok) return [];
+
+  const users = await res.json() as { login: string; avatar_url: string }[];
+  return users.map((u) => ({ login: u.login, avatarUrl: u.avatar_url }));
 }

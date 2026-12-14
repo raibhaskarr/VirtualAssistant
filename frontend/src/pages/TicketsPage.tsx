@@ -277,6 +277,92 @@ const STATUS_RUN_COLOR: Record<string, string> = {
   FAILED:    "bg-red-100 text-red-700",
 };
 
+function TaskPrPanel({ task }: { task: AgentTask }) {
+  const [open, setOpen] = useState(false);
+  const [baseBranch, setBaseBranch] = useState("main");
+  const [selectedReviewers, setSelectedReviewers] = useState<string[]>([]);
+  const [collaborators, setCollaborators] = useState<{ login: string; avatarUrl: string }[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [prUrl, setPrUrl] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (open) {
+      api.listTaskCollaborators(task.id).then(({ collaborators: c }) => setCollaborators(c)).catch(() => {});
+    }
+  }, [open, task.id]);
+
+  const toggle = (login: string) =>
+    setSelectedReviewers((prev) => prev.includes(login) ? prev.filter((r) => r !== login) : [...prev, login]);
+
+  if (prUrl) return (
+    <div className="border-t border-zinc-100 px-3 py-2 flex items-center gap-2 text-xs">
+      <CheckCircle size={11} className="text-emerald-600" />
+      <a href={prUrl} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline flex items-center gap-1 truncate">
+        {prUrl.replace("https://github.com/", "github.com/")} <ExternalLink size={10} />
+      </a>
+    </div>
+  );
+
+  return (
+    <div className="border-t border-zinc-100">
+      <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-1.5 w-full px-3 py-2 text-xs text-indigo-600 hover:bg-indigo-50 transition-colors font-medium">
+        <GitPullRequest size={11} /> Create Pull Request {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+      </button>
+      {open && (
+        <div className="px-3 pb-3 space-y-2 bg-zinc-50">
+          <div>
+            <label className="block text-xs text-zinc-500 mb-0.5">Base branch</label>
+            <input className="w-full border border-zinc-200 rounded px-2 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-indigo-300" value={baseBranch} onChange={(e) => setBaseBranch(e.target.value)} placeholder="main" />
+          </div>
+          <div>
+            <label className="block text-xs text-zinc-500 mb-0.5">
+              Reviewers {selectedReviewers.length > 0 && <span className="text-indigo-500">({selectedReviewers.length})</span>}
+            </label>
+            {collaborators.length === 0 ? (
+              <p className="text-xs text-zinc-400 italic">Loading collaborators…</p>
+            ) : (
+              <div className="flex flex-wrap gap-1">
+                {collaborators.map((c) => (
+                  <button key={c.login} type="button" onClick={() => toggle(c.login)}
+                    className={cn(
+                      "flex items-center gap-1 text-xs px-2 py-0.5 rounded-full border transition-colors",
+                      selectedReviewers.includes(c.login)
+                        ? "bg-indigo-600 text-white border-indigo-600"
+                        : "border-zinc-200 text-zinc-600 hover:border-zinc-400 bg-white"
+                    )}>
+                    <img src={c.avatarUrl} alt={c.login} className="w-3.5 h-3.5 rounded-full" />
+                    {c.login}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {error && <p className="text-xs text-red-600">{error}</p>}
+          <button
+            disabled={submitting}
+            onClick={async () => {
+              setSubmitting(true);
+              setError("");
+              try {
+                const { prUrl: url } = await api.createAgentTaskPr(task.id, { title: task.title, baseBranch, reviewers: selectedReviewers });
+                setPrUrl(url);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Failed.");
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+            className="flex items-center gap-1 text-xs font-medium px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-lg transition-colors"
+          >
+            <GitPullRequest size={10} /> {submitting ? "Creating…" : "Create PR"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AgentSection({ ticket }: { ticket: Ticket }) {
   const navigate = useNavigate();
   const [tasks, setTasks] = useState<AgentTask[]>([]);
@@ -286,7 +372,6 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [approvalComments, setApprovalComments] = useState<Record<string, string>>({});
-  const [prForms, setPrForms] = useState<Record<string, { open: boolean; baseBranch: string; reviewers: string; submitting: boolean; prUrl: string | null | undefined; error: string }>>({});
 
   const loadTasks = useCallback(async () => {
     try {
@@ -531,57 +616,9 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
                 </div>
 
                 {/* PR creation — shown when implement run succeeded */}
-                {task.status === "DONE" && task.runs.some((r) => r.phase === "implement" && r.status === "SUCCEEDED") && (() => {
-                  const pf = prForms[task.id];
-                  const defaults: { open: boolean; baseBranch: string; reviewers: string; submitting: boolean; prUrl: string | null; error: string } = { open: false, baseBranch: "main", reviewers: "", submitting: false, prUrl: null, error: "" };
-                  const setPf = (patch: Partial<typeof defaults>) => setPrForms((prev) => ({ ...prev, [task.id]: { ...defaults, ...prev[task.id], ...patch } }));
-                  if (pf?.prUrl) return (
-                    <div className="border-t border-zinc-100 px-3 py-2 flex items-center gap-2 text-xs">
-                      <CheckCircle size={11} className="text-emerald-600" />
-                      <a href={pf.prUrl} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline flex items-center gap-1 truncate">
-                        {pf.prUrl.replace("https://github.com/", "github.com/")} <ExternalLink size={10} />
-                      </a>
-                    </div>
-                  );
-                  return (
-                    <div className="border-t border-zinc-100">
-                      <button onClick={() => setPf({ open: !pf?.open })} className="flex items-center gap-1.5 w-full px-3 py-2 text-xs text-indigo-600 hover:bg-indigo-50 transition-colors font-medium">
-                        <GitPullRequest size={11} /> Create Pull Request {pf?.open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                      </button>
-                      {pf?.open && (
-                        <div className="px-3 pb-3 space-y-2 bg-zinc-50">
-                          <div className="grid grid-cols-2 gap-2">
-                            <div>
-                              <label className="block text-xs text-zinc-500 mb-0.5">Base branch</label>
-                              <input className="w-full border border-zinc-200 rounded px-2 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-indigo-300" value={pf.baseBranch} onChange={(e) => setPf({ baseBranch: e.target.value })} placeholder="main" />
-                            </div>
-                            <div>
-                              <label className="block text-xs text-zinc-500 mb-0.5">Reviewers</label>
-                              <input className="w-full border border-zinc-200 rounded px-2 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-indigo-300" value={pf.reviewers} onChange={(e) => setPf({ reviewers: e.target.value })} placeholder="github-user, …" />
-                            </div>
-                          </div>
-                          {pf.error && <p className="text-xs text-red-600">{pf.error}</p>}
-                          <button
-                            disabled={pf.submitting}
-                            onClick={async () => {
-                              setPf({ submitting: true, error: "" });
-                              try {
-                                const reviewers = pf.reviewers.split(",").map((r) => r.trim()).filter(Boolean);
-                                const { prUrl } = await api.createAgentTaskPr(task.id, { title: task.title, baseBranch: pf.baseBranch, reviewers });
-                                setPf({ prUrl: prUrl ?? null, submitting: false });
-                              } catch (err) {
-                                setPf({ error: err instanceof Error ? err.message : "Failed.", submitting: false });
-                              }
-                            }}
-                            className="flex items-center gap-1 text-xs font-medium px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-lg transition-colors"
-                          >
-                            <GitPullRequest size={10} /> {pf.submitting ? "Creating…" : "Create PR"}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
+                {task.status === "DONE" && task.runs.some((r) => r.phase === "implement" && r.status === "SUCCEEDED") && (
+                  <TaskPrPanel task={task} />
+                )}
               </div>
             );
           })}

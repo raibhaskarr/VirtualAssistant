@@ -401,10 +401,18 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
 function PrPanel({ task }: { task: AgentTask }) {
   const implementRun = task.runs.find((r) => r.phase === "implement" && r.status === "SUCCEEDED");
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ title: task.title, body: "", baseBranch: "main", reviewers: "" });
+  const [form, setForm] = useState({ title: task.title, body: "", baseBranch: "main" });
+  const [selectedReviewers, setSelectedReviewers] = useState<string[]>([]);
+  const [collaborators, setCollaborators] = useState<{ login: string; avatarUrl: string }[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [prUrl, setPrUrl] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (open && implementRun) {
+      api.listTaskCollaborators(task.id).then(({ collaborators: c }) => setCollaborators(c)).catch(() => {});
+    }
+  }, [open, task.id, implementRun]);
 
   if (!implementRun) return null;
 
@@ -415,12 +423,11 @@ function PrPanel({ task }: { task: AgentTask }) {
     setSubmitting(true);
     setError("");
     try {
-      const reviewers = form.reviewers.split(",").map((r) => r.trim()).filter(Boolean);
       const { prUrl: url } = await api.createAgentTaskPr(task.id, {
         title: form.title.trim(),
         body: form.body.trim() || undefined,
         baseBranch: form.baseBranch.trim(),
-        reviewers,
+        reviewers: selectedReviewers,
       });
       setPrUrl(url);
     } catch (err) {
@@ -429,6 +436,9 @@ function PrPanel({ task }: { task: AgentTask }) {
       setSubmitting(false);
     }
   };
+
+  const toggleReviewer = (login: string) =>
+    setSelectedReviewers((prev) => prev.includes(login) ? prev.filter((r) => r !== login) : [...prev, login]);
 
   if (prUrl) {
     return (
@@ -465,15 +475,36 @@ function PrPanel({ task }: { task: AgentTask }) {
             <textarea className={cn(inp, "resize-none")} rows={3} placeholder="Optional PR description…"
               value={form.body} onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))} />
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-zinc-500 mb-1">Base branch *</label>
-              <input className={inp} value={form.baseBranch} onChange={(e) => setForm((f) => ({ ...f, baseBranch: e.target.value }))} placeholder="main" required />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-500 mb-1">Reviewers</label>
-              <input className={inp} value={form.reviewers} onChange={(e) => setForm((f) => ({ ...f, reviewers: e.target.value }))} placeholder="github-username, …" />
-            </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-500 mb-1">Base branch *</label>
+            <input className={inp} value={form.baseBranch} onChange={(e) => setForm((f) => ({ ...f, baseBranch: e.target.value }))} placeholder="main" required />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-500 mb-1">
+              Reviewers {selectedReviewers.length > 0 && <span className="text-indigo-500">({selectedReviewers.length} selected)</span>}
+            </label>
+            {collaborators.length === 0 ? (
+              <p className="text-xs text-zinc-400 italic">Loading collaborators…</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {collaborators.map((c) => (
+                  <button
+                    key={c.login}
+                    type="button"
+                    onClick={() => toggleReviewer(c.login)}
+                    className={cn(
+                      "flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border transition-colors",
+                      selectedReviewers.includes(c.login)
+                        ? "bg-indigo-600 text-white border-indigo-600"
+                        : "border-zinc-200 text-zinc-600 hover:border-zinc-400 bg-white"
+                    )}
+                  >
+                    <img src={c.avatarUrl} alt={c.login} className="w-4 h-4 rounded-full" />
+                    {c.login}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           {error && <p className="text-xs text-red-600">{error}</p>}
           <button type="submit" disabled={submitting || !form.title.trim() || !form.baseBranch.trim()}
