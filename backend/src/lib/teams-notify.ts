@@ -67,15 +67,14 @@ export async function sendTeamsMessage(toEmail: string, text: string): Promise<v
     return;
   }
 
-  // Find or create a 1:1 chat with the target user
-  const me = await graphGet<{ id: string }>("/me", token);
-  const target = await graphGet<{ id: string }>(`/users/${encodeURIComponent(toEmail)}`, token);
+  // Find or create a 1:1 chat — use UPN directly to avoid needing User.Read.All
+  const me = await graphGet<{ userPrincipalName: string }>("/me", token);
 
   const chat = await graphPost("/chats", {
     chatType: "oneOnOne",
     members: [
-      { "@odata.type": "#microsoft.graph.aadUserConversationMember", roles: ["owner"], "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${me.id}')` },
-      { "@odata.type": "#microsoft.graph.aadUserConversationMember", roles: ["owner"], "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${target.id}')` },
+      { "@odata.type": "#microsoft.graph.aadUserConversationMember", roles: ["owner"], "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${me.userPrincipalName}')` },
+      { "@odata.type": "#microsoft.graph.aadUserConversationMember", roles: ["owner"], "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${toEmail}')` },
     ],
   }, token) as { id: string };
 

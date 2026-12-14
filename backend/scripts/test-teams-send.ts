@@ -33,18 +33,14 @@ async function main() {
   }
 
   const me = await gget("/me");
-  console.log(`✓ /me: ${me.status} — ${(me.body["displayName"] as string) ?? JSON.stringify(me.body).slice(0, 100)}`);
-
-  const target = await gget(`/users/${encodeURIComponent(TARGET_EMAIL)}`);
-  console.log(`✓ /users/${TARGET_EMAIL}: ${target.status} — ${(target.body["displayName"] as string) ?? JSON.stringify(target.body).slice(0, 200)}`);
-
-  if (!target.body["id"]) { console.error("Cannot find target user — stopping"); process.exit(1); }
+  const meUpn = (me.body["userPrincipalName"] as string) ?? (me.body["mail"] as string);
+  console.log(`✓ /me: ${me.status} — ${me.body["displayName"]} (${meUpn})`);
 
   const chat = await gpost("/chats", {
     chatType: "oneOnOne",
     members: [
-      { "@odata.type": "#microsoft.graph.aadUserConversationMember", roles: ["owner"], "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${me.body["id"]}')` },
-      { "@odata.type": "#microsoft.graph.aadUserConversationMember", roles: ["owner"], "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${target.body["id"]}')` },
+      { "@odata.type": "#microsoft.graph.aadUserConversationMember", roles: ["owner"], "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${meUpn}')` },
+      { "@odata.type": "#microsoft.graph.aadUserConversationMember", roles: ["owner"], "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${TARGET_EMAIL}')` },
     ],
   });
   console.log(`✓ POST /chats: ${chat.status} — ${JSON.stringify(chat.body).slice(0, 300)}`);
