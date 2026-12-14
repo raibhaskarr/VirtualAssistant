@@ -1,0 +1,1 @@
+ALTER TABLE "AgentRun" ADD COLUMN IF NOT EXISTS "phase" TEXT NOT NULL DEFAULT 'implement';

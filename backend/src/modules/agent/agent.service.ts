@@ -78,15 +78,23 @@ async function ensureRepo(repoPath: string): Promise<string> {
 
 export type TaskWithRuns = AgentTask & { runs: AgentRun[] };
 
+export type AgentRunPhase = "plan" | "implement";
+
 export interface CreateAgentTaskInput {
   userId: string;
   title: string;
   description: string;
   repoPath: string;
   agents: AgentName[];
+  phase?: AgentRunPhase;
   sourceEntryId?: string;
   ticketId?: string;
 }
+
+// Read-only tools for plan phase — Claude can inspect the codebase but not modify it.
+const PLAN_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "LS", "Task"];
+// Full tool access for implement phase.
+const IMPLEMENT_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "LS", "Task", "Edit", "Write", "MultiEdit", "Bash"];
 
 export async function createAgentTask(input: CreateAgentTaskInput): Promise<TaskWithRuns> {
   const validAgents = [...new Set(input.agents.filter((a) => SUPPORTED_AGENTS.includes(a)))];
@@ -97,6 +105,8 @@ export async function createAgentTask(input: CreateAgentTaskInput): Promise<Task
     );
   }
 
+  const phase = input.phase ?? "plan";
+
   const task = await prisma.agentTask.create({
     data: {
       userId: input.userId,
@@ -106,7 +116,7 @@ export async function createAgentTask(input: CreateAgentTaskInput): Promise<Task
       sourceEntryId: input.sourceEntryId ?? null,
       ticketId: input.ticketId ?? null,
       status: "PENDING",
-      runs: { create: validAgents.map((agent) => ({ agent, status: "PENDING" })) },
+      runs: { create: validAgents.map((agent) => ({ agent, phase, status: "PENDING" })) },
     },
     include: { runs: true },
   });
@@ -177,10 +187,12 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
 
     const flushInterval = setInterval(flushLive, 3000);
 
+    const phase = (run.phase as AgentRunPhase) ?? "implement";
     const result = await cli.run({
       task: task.description,
       worktreePath,
       timeoutMs: 10 * 60 * 1000,
+      allowedTools: phase === "plan" ? PLAN_ALLOWED_TOOLS : IMPLEMENT_ALLOWED_TOOLS,
       onStdout: (chunk) => { liveStdout += chunk; dirty = true; },
       onStderr: (chunk) => { liveStderr += chunk; dirty = true; },
     });
@@ -215,6 +227,35 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       logger.warn({ err, worktreePath }, "worktree cleanup failed — manual cleanup may be needed");
     });
   }
+}
+
+export async function approveAgentTask(taskId: string, userId: string): Promise<TaskWithRuns> {
+  const task = await prisma.agentTask.findFirst({ where: { id: taskId, userId }, include: { runs: true } });
+  if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
+
+  const planRuns = task.runs.filter((r) => r.phase === "plan" && r.status === "SUCCEEDED");
+  if (planRuns.length === 0) throw Object.assign(new Error("No succeeded plan run to approve"), { statusCode: 400 });
+
+  // Agents to implement = same agents that succeeded in the plan phase
+  const agents = [...new Set(planRuns.map((r) => r.agent as AgentName))];
+
+  const updated = await prisma.agentTask.update({
+    where: { id: taskId },
+    data: {
+      status: "PENDING",
+      runs: { create: agents.map((agent) => ({ agent, phase: "implement", status: "PENDING" })) },
+    },
+    include: { runs: { orderBy: { createdAt: "asc" } } },
+  });
+
+  logger.info({ taskId, agents }, "agent task approved — dispatching implement runs");
+
+  const newRuns = updated.runs.filter((r) => r.phase === "implement" && r.status === "PENDING");
+  dispatchTask({ ...updated, runs: newRuns }).catch((err) => {
+    logger.error({ err, taskId }, "implement dispatch crashed");
+  });
+
+  return updated;
 }
 
 export async function listAgentTasks(userId: string): Promise<TaskWithRuns[]> {

@@ -4,7 +4,7 @@ import os from "node:os";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { requireAuth } from "../../middleware/requireAuth";
-import { createAgentTask, getAgentTask, listAgentTasksForTicket, listAgentTasks, SUPPORTED_AGENTS } from "./agent.service";
+import { createAgentTask, approveAgentTask, getAgentTask, listAgentTasksForTicket, listAgentTasks, SUPPORTED_AGENTS } from "./agent.service";
 
 export const agentRouter = Router();
 
@@ -17,6 +17,7 @@ const CreateTaskSchema = z.object({
   description: z.string().min(1).max(10_000),
   repoPath: z.string().min(1),
   agents: z.array(AgentNameSchema).min(1).max(3),
+  phase: z.enum(["plan", "implement"]).optional(),
   sourceEntryId: z.string().uuid().optional(),
   ticketId: z.string().uuid().optional(),
 });
@@ -69,6 +70,16 @@ agentRouter.get("/agent/tasks/:id", async (req: Request, res: Response, next: Ne
   try {
     const task = await getAgentTask(req.params.id, req.user!.id);
     if (!task) return res.status(404).json({ error: "Task not found." });
+    res.json({ task });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Approve a plan run → triggers implement runs on the same task
+agentRouter.post("/agent/tasks/:id/approve", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const task = await approveAgentTask(req.params.id, req.user!.id);
     res.json({ task });
   } catch (err) {
     next(err);

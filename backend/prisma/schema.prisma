@@ -93,6 +93,7 @@ model AgentRun {
   taskId       String         @db.Uuid
   task         AgentTask      @relation(fields: [taskId], references: [id], onDelete: Cascade)
   agent        String
+  phase        String         @default("implement")  // "plan" | "implement"
   status       AgentRunStatus @default(PENDING)
   exitCode     Int?
   stdout       String         @default("")

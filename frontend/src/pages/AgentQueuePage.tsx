@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { api, type AgentTask, type AgentRun, type AgentName } from "../api";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket } from "lucide-react";
+import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, CheckCircle, FlaskConical } from "lucide-react";
 
 const AGENT_OPTIONS: { value: AgentName; label: string; color: string }[] = [
   { value: "claude-code", label: "Claude Code", color: "bg-orange-100 text-orange-700" },
@@ -46,76 +46,102 @@ function AgentBadge({ agent }: { agent: AgentName }) {
 
 // ── Run card ──────────────────────────────────────────────────────────────────
 
-function RunCard({ run }: { run: AgentRun }) {
+/** Parse Claude Code's --output-format json stdout. Returns .result text if valid JSON, else raw. */
+function parseClaudeOutput(stdout: string): { result: string | null; raw: string } {
+  if (!stdout.trim()) return { result: null, raw: stdout };
+  try {
+    const parsed = JSON.parse(stdout) as { result?: string };
+    return { result: parsed.result ?? null, raw: stdout };
+  } catch {
+    return { result: null, raw: stdout };
+  }
+}
+
+function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: () => void }) {
   const isRunning = run.status === "RUNNING";
-  const [logsOpen, setLogsOpen] = useState(isRunning);
+  const isPlan = run.phase === "plan";
+  const isPlanDone = isPlan && run.status === "SUCCEEDED";
+  const [logsOpen, setLogsOpen] = useState(isRunning || isPlanDone);
+  const [rawOpen, setRawOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const logRef = useRef<HTMLPreElement>(null);
   const durationSec = run.durationMs != null ? (run.durationMs / 1000).toFixed(1) : null;
+  const { result: planResult, raw } = parseClaudeOutput(run.stdout);
   const hasOutput = !!(run.stdout || run.stderr);
 
-  // Auto-scroll to bottom whenever stdout grows during a live run.
   useEffect(() => {
     if (isRunning && logsOpen && logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
   }, [run.stdout, isRunning, logsOpen]);
 
-  // Auto-open logs when run transitions to RUNNING.
   useEffect(() => {
-    if (isRunning) setLogsOpen(true);
-  }, [isRunning]);
+    if (isRunning || isPlanDone) setLogsOpen(true);
+  }, [isRunning, isPlanDone]);
 
   return (
-    <div className="border border-zinc-200 rounded-lg bg-white overflow-hidden">
+    <div className={cn("border rounded-lg bg-white overflow-hidden", isPlan ? "border-indigo-200" : "border-zinc-200")}>
       <div className="flex items-center gap-3 px-4 py-2.5">
         <AgentBadge agent={run.agent} />
+        {isPlan ? (
+          <span className="flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600">
+            <FlaskConical size={10} /> Plan
+          </span>
+        ) : (
+          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600">Implement</span>
+        )}
         <StatusBadge status={run.status} />
         {isRunning && <RefreshCw size={11} className="text-blue-400 animate-spin" />}
-        {run.exitCode != null && (
-          <span className="text-xs text-zinc-400">exit {run.exitCode}</span>
-        )}
+        {run.exitCode != null && <span className="text-xs text-zinc-400">exit {run.exitCode}</span>}
         {durationSec && <span className="text-xs text-zinc-400">{durationSec}s</span>}
         <span className="text-xs text-zinc-400 ml-auto">{timeAgo(run.createdAt)}</span>
       </div>
 
-      {run.error && (
-        <div className="px-4 pb-2.5 text-xs text-red-600">{run.error}</div>
-      )}
+      {run.error && <div className="px-4 pb-2.5 text-xs text-red-600">{run.error}</div>}
 
-      {/* Changed files */}
-      {run.changedFiles.length > 0 && (
-        <div className="border-t border-zinc-100">
+      {/* Plan result — human-readable proposal */}
+      {isPlan && (planResult || isRunning) && (
+        <div className="border-t border-indigo-100">
           <button
-            onClick={() => setFilesOpen((o) => !o)}
-            className="flex items-center gap-2 w-full px-4 py-2 text-xs text-zinc-500 hover:bg-zinc-50 transition-colors"
+            onClick={() => setLogsOpen((o) => !o)}
+            className="flex items-center gap-2 w-full px-4 py-2 text-xs text-indigo-600 hover:bg-indigo-50 transition-colors font-medium"
           >
-            <FileCode size={12} />
-            {run.changedFiles.length} changed {run.changedFiles.length === 1 ? "file" : "files"}
-            {filesOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            <FlaskConical size={12} />
+            {isRunning ? "Analysing…" : "Proposal"}
+            {logsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
-          {filesOpen && (
-            <div className="px-4 pb-3 space-y-1">
-              {run.changedFiles.map((f, i) => (
-                <div key={i} className="flex items-center gap-2 text-xs">
-                  <span className={cn("px-1.5 py-0.5 rounded font-mono text-xs",
-                    f.status === "added" ? "bg-emerald-50 text-emerald-700" :
-                    f.status === "deleted" ? "bg-red-50 text-red-700" :
-                    "bg-zinc-100 text-zinc-600"
-                  )}>
-                    {f.status[0].toUpperCase()}
-                  </span>
-                  <code className="text-zinc-700">{f.path}</code>
-                  {f.oldPath && <span className="text-zinc-400">(was {f.oldPath})</span>}
-                </div>
-              ))}
+          {logsOpen && (
+            <div className="px-4 pb-3 space-y-2">
+              <div className="text-sm text-zinc-700 leading-relaxed whitespace-pre-wrap bg-indigo-50 rounded-lg p-3 max-h-96 overflow-y-auto">
+                {planResult ?? <span className="text-zinc-400 italic">Working…<span className="animate-pulse"> ▊</span></span>}
+              </div>
+              {/* Approve button */}
+              {isPlanDone && onApprove && (
+                <button
+                  onClick={onApprove}
+                  className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium transition-colors"
+                >
+                  <CheckCircle size={12} /> Approve & Implement
+                </button>
+              )}
+              {/* Raw JSON toggle */}
+              {planResult && (
+                <button onClick={() => setRawOpen((o) => !o)} className="text-xs text-zinc-400 hover:text-zinc-600">
+                  {rawOpen ? "Hide" : "Show"} raw output
+                </button>
+              )}
+              {rawOpen && (
+                <pre className="text-xs font-mono bg-zinc-900 text-zinc-300 rounded-lg p-3 overflow-auto max-h-48 whitespace-pre-wrap">
+                  {raw}
+                </pre>
+              )}
             </div>
           )}
         </div>
       )}
 
-      {/* Logs — always shown when running, toggleable otherwise */}
-      {(hasOutput || isRunning) && (
+      {/* Implement logs */}
+      {!isPlan && (hasOutput || isRunning) && (
         <div className="border-t border-zinc-100">
           <button
             onClick={() => setLogsOpen((o) => !o)}
@@ -127,13 +153,35 @@ function RunCard({ run }: { run: AgentRun }) {
           </button>
           {logsOpen && (
             <div className="px-4 pb-3">
-              <pre
-                ref={logRef}
-                className="text-xs font-mono bg-zinc-900 text-zinc-200 rounded-lg p-3 overflow-auto max-h-80 whitespace-pre-wrap"
-              >
-                {[run.stdout, run.stderr].filter(Boolean).join("\n--- stderr ---\n") || " "}
+              <pre ref={logRef} className="text-xs font-mono bg-zinc-900 text-zinc-200 rounded-lg p-3 overflow-auto max-h-80 whitespace-pre-wrap">
+                {[run.stdout && (parseClaudeOutput(run.stdout).result ?? run.stdout), run.stderr].filter(Boolean).join("\n--- stderr ---\n") || " "}
                 {isRunning && <span className="animate-pulse text-blue-400">▊</span>}
               </pre>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Changed files */}
+      {run.changedFiles.length > 0 && (
+        <div className="border-t border-zinc-100">
+          <button onClick={() => setFilesOpen((o) => !o)} className="flex items-center gap-2 w-full px-4 py-2 text-xs text-zinc-500 hover:bg-zinc-50 transition-colors">
+            <FileCode size={12} />
+            {run.changedFiles.length} changed {run.changedFiles.length === 1 ? "file" : "files"}
+            {filesOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
+          {filesOpen && (
+            <div className="px-4 pb-3 space-y-1">
+              {run.changedFiles.map((f, i) => (
+                <div key={i} className="flex items-center gap-2 text-xs">
+                  <span className={cn("px-1.5 py-0.5 rounded font-mono text-xs",
+                    f.status === "added" ? "bg-emerald-50 text-emerald-700" :
+                    f.status === "deleted" ? "bg-red-50 text-red-700" : "bg-zinc-100 text-zinc-600"
+                  )}>{f.status[0].toUpperCase()}</span>
+                  <code className="text-zinc-700">{f.path}</code>
+                  {f.oldPath && <span className="text-zinc-400">(was {f.oldPath})</span>}
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -279,8 +327,9 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
 
 // ── Detail panel ──────────────────────────────────────────────────────────────
 
-function DetailPanel({ task, onClose, onRefresh }: { task: AgentTask; onClose: () => void; onRefresh: () => void }) {
+function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentTask; onClose: () => void; onRefresh: () => void; onTaskUpdated: (t: AgentTask) => void }) {
   const [polling, setPolling] = useState(false);
+  const [approving, setApproving] = useState(false);
 
   useEffect(() => {
     if (task.status !== "RUNNING" && task.status !== "PENDING") return;
@@ -288,6 +337,18 @@ function DetailPanel({ task, onClose, onRefresh }: { task: AgentTask; onClose: (
     const id = setInterval(() => { onRefresh(); }, 3000);
     return () => { clearInterval(id); setPolling(false); };
   }, [task.status, onRefresh]);
+
+  const handleApprove = async () => {
+    setApproving(true);
+    try {
+      const { task: updated } = await api.approveAgentTask(task.id);
+      onTaskUpdated(updated);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to approve");
+    } finally {
+      setApproving(false);
+    }
+  };
 
   return (
     <div className="flex flex-col h-full">
@@ -319,7 +380,13 @@ function DetailPanel({ task, onClose, onRefresh }: { task: AgentTask; onClose: (
           {task.runs.length === 0 ? (
             <p className="text-sm text-zinc-400">No runs yet — task is queued.</p>
           ) : (
-            [...task.runs].reverse().map((run) => <RunCard key={run.id} run={run} />)
+            [...task.runs].reverse().map((run) => (
+            <RunCard
+              key={run.id}
+              run={run}
+              onApprove={!approving ? handleApprove : undefined}
+            />
+          ))
           )}
         </div>
       </div>
@@ -359,6 +426,10 @@ export default function AgentQueuePage() {
     setTasks((prev) => [t, ...prev]);
     setPanel({ type: "detail", taskId: t.id });
   };
+
+  const handleTaskUpdated = useCallback((t: AgentTask) => {
+    setTasks((prev) => prev.map((x) => x.id === t.id ? t : x));
+  }, []);
 
   const selectedId = panel.type === "detail" ? panel.taskId : null;
   const selectedTask = tasks.find((t) => t.id === selectedId);
@@ -437,6 +508,7 @@ export default function AgentQueuePage() {
               task={selectedTask}
               onClose={() => setPanel({ type: "none" })}
               onRefresh={refreshSelected}
+              onTaskUpdated={handleTaskUpdated}
             />
           )}
         </div>

@@ -151,6 +151,7 @@ export interface AgentRun {
   id: string;
   taskId: string;
   agent: AgentName;
+  phase: "plan" | "implement";
   status: AgentRunStatus;
   exitCode: number | null;
   stdout: string;
@@ -202,8 +203,11 @@ export const api = {
 
   listRecent: (limit = 20) => request<{ entries: Entry[] }>(`/entries?limit=${limit}`),
 
-  createAgentTask: (data: { title: string; description: string; repoPath: string; agents: AgentName[]; sourceEntryId?: string; ticketId?: string }) =>
+  createAgentTask: (data: { title: string; description: string; repoPath: string; agents: AgentName[]; phase?: "plan" | "implement"; sourceEntryId?: string; ticketId?: string }) =>
     request<{ task: AgentTask }>("/agent/tasks", { method: "POST", body: JSON.stringify(data) }),
+
+  approveAgentTask: (taskId: string) =>
+    request<{ task: AgentTask }>(`/agent/tasks/${taskId}/approve`, { method: "POST" }),
 
   listAgentTasks: () => request<{ tasks: AgentTask[] }>("/agent/tasks"),
 

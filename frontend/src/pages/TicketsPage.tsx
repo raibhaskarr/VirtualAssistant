@@ -325,6 +325,7 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
         description: instructions,
         repoPath: form.repoPath,
         agents: form.agents,
+        phase: "plan",
         ticketId: ticket.id,
       });
       setTasks((prev) => [task, ...prev]);
