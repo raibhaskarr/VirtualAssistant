@@ -54,7 +54,7 @@ const ListTicketsSchema = z.object({
   issueType: IssueTypeSchema.optional(),
   assigneeEmail: z.string().optional(),
   label: z.string().optional(),
-  limit: z.coerce.number().int().positive().max(100).optional(),
+  limit: z.coerce.number().int().positive().max(500).optional(),
 });
 
 // ── Tickets ───────────────────────────────────────────────────────────────────
