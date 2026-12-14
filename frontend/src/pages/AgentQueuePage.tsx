@@ -46,15 +46,35 @@ function AgentBadge({ agent }: { agent: AgentName }) {
 
 // ── Run card ──────────────────────────────────────────────────────────────────
 
-/** Parse Claude Code's --output-format json stdout. Returns .result text if valid JSON, else raw. */
-function parseClaudeOutput(stdout: string): { result: string | null; raw: string } {
-  if (!stdout.trim()) return { result: null, raw: stdout };
-  try {
-    const parsed = JSON.parse(stdout) as { result?: string };
-    return { result: parsed.result ?? null, raw: stdout };
-  } catch {
-    return { result: null, raw: stdout };
+/** Parse Claude Code's --output-format stream-json stdout (NDJSON).
+ *  Returns the final proposal from the `result` event and a live-friendly
+ *  text from assistant message blocks accumulated so far. */
+function parseClaudeOutput(stdout: string): { result: string | null; liveText: string; raw: string } {
+  if (!stdout.trim()) return { result: null, liveText: "", raw: stdout };
+
+  const lines = stdout.split("\n").filter((l) => l.trim());
+  let result: string | null = null;
+  const textParts: string[] = [];
+
+  for (const line of lines) {
+    try {
+      const ev = JSON.parse(line) as {
+        type: string;
+        result?: string;
+        message?: { content?: Array<{ type: string; text?: string; name?: string }> };
+      };
+      if (ev.type === "result" && ev.result) {
+        result = ev.result;
+      } else if (ev.type === "assistant" && ev.message?.content) {
+        for (const block of ev.message.content) {
+          if (block.type === "text" && block.text) textParts.push(block.text);
+          else if (block.type === "tool_use" && block.name) textParts.push(`[${block.name}]`);
+        }
+      }
+    } catch { /* skip partial / unparseable lines */ }
   }
+
+  return { result, liveText: textParts.join("\n"), raw: stdout };
 }
 
 function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: () => void }) {
@@ -66,7 +86,7 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: () => void }) 
   const [filesOpen, setFilesOpen] = useState(false);
   const logRef = useRef<HTMLPreElement>(null);
   const durationSec = run.durationMs != null ? (run.durationMs / 1000).toFixed(1) : null;
-  const { result: planResult, raw } = parseClaudeOutput(run.stdout);
+  const { result: planResult, liveText, raw } = parseClaudeOutput(run.stdout);
   const hasOutput = !!(run.stdout || run.stderr);
 
   useEffect(() => {
@@ -100,7 +120,7 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: () => void }) 
       {run.error && <div className="px-4 pb-2.5 text-xs text-red-600">{run.error}</div>}
 
       {/* Plan result — human-readable proposal */}
-      {isPlan && (planResult || isRunning) && (
+      {isPlan && (planResult || liveText || isRunning) && (
         <div className="border-t border-indigo-100">
           <button
             onClick={() => setLogsOpen((o) => !o)}
@@ -113,7 +133,11 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: () => void }) 
           {logsOpen && (
             <div className="px-4 pb-3 space-y-2">
               <div className="text-sm text-zinc-700 leading-relaxed whitespace-pre-wrap bg-indigo-50 rounded-lg p-3 max-h-96 overflow-y-auto">
-                {planResult ?? <span className="text-zinc-400 italic">Working…<span className="animate-pulse"> ▊</span></span>}
+                {planResult
+                  ? planResult
+                  : liveText
+                  ? <>{liveText}<span className="animate-pulse text-indigo-400"> ▊</span></>
+                  : <span className="text-zinc-400 italic">Working…<span className="animate-pulse"> ▊</span></span>}
               </div>
               {/* Approve button */}
               {isPlanDone && onApprove && (
@@ -154,7 +178,7 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: () => void }) 
           {logsOpen && (
             <div className="px-4 pb-3">
               <pre ref={logRef} className="text-xs font-mono bg-zinc-900 text-zinc-200 rounded-lg p-3 overflow-auto max-h-80 whitespace-pre-wrap">
-                {[run.stdout && (parseClaudeOutput(run.stdout).result ?? run.stdout), run.stderr].filter(Boolean).join("\n--- stderr ---\n") || " "}
+                {[run.stdout && (parseClaudeOutput(run.stdout).result ?? parseClaudeOutput(run.stdout).liveText ?? run.stdout), run.stderr].filter(Boolean).join("\n--- stderr ---\n") || " "}
                 {isRunning && <span className="animate-pulse text-blue-400">▊</span>}
               </pre>
             </div>

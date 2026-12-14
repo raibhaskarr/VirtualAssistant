@@ -444,11 +444,21 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
             const hasImplementRun = task.runs.some((r) => r.phase === "implement");
             const awaitingApproval = !!planRun && !hasImplementRun;
 
-            // Parse Claude's JSON output to get readable proposal text
+            // Parse Claude's stream-json output (NDJSON) to get readable proposal text
             let planResult: string | null = null;
             if (planRun?.stdout) {
-              try { planResult = (JSON.parse(planRun.stdout) as { result?: string }).result ?? null; }
-              catch { planResult = planRun.stdout; }
+              const lines = planRun.stdout.split("\n").filter((l) => l.trim());
+              for (const line of lines) {
+                try {
+                  const ev = JSON.parse(line) as { type?: string; result?: string };
+                  if (ev.type === "result" && ev.result) { planResult = ev.result; break; }
+                } catch { /* skip */ }
+              }
+              if (!planResult) {
+                // Fallback: try single-JSON (old format) or raw text
+                try { planResult = (JSON.parse(planRun.stdout) as { result?: string }).result ?? planRun.stdout; }
+                catch { planResult = planRun.stdout; }
+              }
             }
 
             return (
