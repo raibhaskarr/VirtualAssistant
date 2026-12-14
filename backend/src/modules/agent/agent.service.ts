@@ -117,7 +117,30 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
   try {
     await createWorktree({ repoPath: task.repoPath, worktreePath, branch: branchName });
 
-    const result = await cli.run({ task: task.description, worktreePath, timeoutMs: 10 * 60 * 1000 });
+    // Accumulate stdout/stderr and flush to DB every 3s so the UI can show live progress.
+    let liveStdout = "";
+    let liveStderr = "";
+    let dirty = false;
+
+    const flushLive = async () => {
+      if (!dirty) return;
+      dirty = false;
+      await prisma.agentRun
+        .update({ where: { id: run.id }, data: { stdout: liveStdout.slice(0, 50_000), stderr: liveStderr.slice(0, 10_000) } })
+        .catch(() => undefined);
+    };
+
+    const flushInterval = setInterval(flushLive, 3000);
+
+    const result = await cli.run({
+      task: task.description,
+      worktreePath,
+      timeoutMs: 10 * 60 * 1000,
+      onStdout: (chunk) => { liveStdout += chunk; dirty = true; },
+      onStderr: (chunk) => { liveStderr += chunk; dirty = true; },
+    });
+
+    clearInterval(flushInterval);
 
     await prisma.agentRun.update({
       where: { id: run.id },

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { api, type AgentTask, type AgentRun, type AgentName } from "../api";
 import { cn } from "../lib/utils";
@@ -47,15 +47,31 @@ function AgentBadge({ agent }: { agent: AgentName }) {
 // ── Run card ──────────────────────────────────────────────────────────────────
 
 function RunCard({ run }: { run: AgentRun }) {
-  const [logsOpen, setLogsOpen] = useState(false);
+  const isRunning = run.status === "RUNNING";
+  const [logsOpen, setLogsOpen] = useState(isRunning);
   const [filesOpen, setFilesOpen] = useState(false);
+  const logRef = useRef<HTMLPreElement>(null);
   const durationSec = run.durationMs != null ? (run.durationMs / 1000).toFixed(1) : null;
+  const hasOutput = !!(run.stdout || run.stderr);
+
+  // Auto-scroll to bottom whenever stdout grows during a live run.
+  useEffect(() => {
+    if (isRunning && logsOpen && logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight;
+    }
+  }, [run.stdout, isRunning, logsOpen]);
+
+  // Auto-open logs when run transitions to RUNNING.
+  useEffect(() => {
+    if (isRunning) setLogsOpen(true);
+  }, [isRunning]);
 
   return (
     <div className="border border-zinc-200 rounded-lg bg-white overflow-hidden">
       <div className="flex items-center gap-3 px-4 py-2.5">
         <AgentBadge agent={run.agent} />
         <StatusBadge status={run.status} />
+        {isRunning && <RefreshCw size={11} className="text-blue-400 animate-spin" />}
         {run.exitCode != null && (
           <span className="text-xs text-zinc-400">exit {run.exitCode}</span>
         )}
@@ -98,20 +114,25 @@ function RunCard({ run }: { run: AgentRun }) {
         </div>
       )}
 
-      {/* Logs */}
-      {(run.stdout || run.stderr) && (
+      {/* Logs — always shown when running, toggleable otherwise */}
+      {(hasOutput || isRunning) && (
         <div className="border-t border-zinc-100">
           <button
             onClick={() => setLogsOpen((o) => !o)}
             className="flex items-center gap-2 w-full px-4 py-2 text-xs text-zinc-500 hover:bg-zinc-50 transition-colors"
           >
-            <Terminal size={12} /> Logs
+            <Terminal size={12} />
+            {isRunning ? <span className="text-blue-500 font-medium">Live output</span> : "Logs"}
             {logsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
           {logsOpen && (
             <div className="px-4 pb-3">
-              <pre className="text-xs font-mono text-zinc-700 bg-zinc-900 text-zinc-200 rounded-lg p-3 overflow-x-auto max-h-64 whitespace-pre-wrap">
-                {[run.stdout, run.stderr].filter(Boolean).join("\n--- stderr ---\n")}
+              <pre
+                ref={logRef}
+                className="text-xs font-mono bg-zinc-900 text-zinc-200 rounded-lg p-3 overflow-auto max-h-80 whitespace-pre-wrap"
+              >
+                {[run.stdout, run.stderr].filter(Boolean).join("\n--- stderr ---\n") || " "}
+                {isRunning && <span className="animate-pulse text-blue-400">▊</span>}
               </pre>
             </div>
           )}
@@ -261,9 +282,9 @@ function DetailPanel({ task, onClose, onRefresh }: { task: AgentTask; onClose: (
   const [polling, setPolling] = useState(false);
 
   useEffect(() => {
-    if (task.status !== "RUNNING") return;
+    if (task.status !== "RUNNING" && task.status !== "PENDING") return;
     setPolling(true);
-    const id = setInterval(() => { onRefresh(); }, 5000);
+    const id = setInterval(() => { onRefresh(); }, 3000);
     return () => { clearInterval(id); setPolling(false); };
   }, [task.status, onRefresh]);
 
