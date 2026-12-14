@@ -16,9 +16,16 @@ export type AgentName = "claude-code" | "codex" | "gemini-cli";
 
 export const SUPPORTED_AGENTS: AgentName[] = ["claude-code", "codex", "gemini-cli"];
 
+// When CLAUDE_USE_SUBSCRIPTION=true, strip ANTHROPIC_API_KEY from the claude subprocess env
+// so it authenticates via `claude auth login` (the user's Claude subscription) rather than the API key.
+const claudeEnv: Record<string, string | undefined> | undefined =
+  process.env["CLAUDE_USE_SUBSCRIPTION"] === "true"
+    ? { ANTHROPIC_API_KEY: undefined }
+    : undefined;
+
 // One instance per CLI type, reused across all tasks (stateless).
 const cliRegistry = {
-  "claude-code": createClaudeCodeCli({ binaryPath: process.env["CLAUDE_BINARY"] ?? "claude" }),
+  "claude-code": createClaudeCodeCli({ binaryPath: process.env["CLAUDE_BINARY"] ?? "claude", env: claudeEnv }),
   "codex": createCodexCli({ binaryPath: process.env["CODEX_BINARY"] ?? "codex" }),
   "gemini-cli": createGeminiCli({ binaryPath: process.env["GEMINI_BINARY"] ?? "gemini" }),
 } as const;
