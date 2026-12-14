@@ -19,6 +19,19 @@ import { logger } from "../../config/logger";
 
 export type AgentName = "claude-code" | "codex" | "gemini-cli";
 
+/**
+ * Truncate stream-json (NDJSON) stdout while always preserving the final
+ * `result` event line so the frontend can extract the proposal text.
+ */
+function truncateStreamJson(stdout: string, maxChars: number): string {
+  if (stdout.length <= maxChars) return stdout;
+  const lines = stdout.trimEnd().split("\n");
+  const lastLine = lines[lines.length - 1] ?? "";
+  if (lastLine.length >= maxChars) return lastLine.slice(0, maxChars);
+  const prefix = stdout.slice(0, maxChars - lastLine.length - 1);
+  return prefix + "\n" + lastLine;
+}
+
 export const SUPPORTED_AGENTS: AgentName[] = ["claude-code", "codex", "gemini-cli"];
 
 // When CLAUDE_USE_SUBSCRIPTION=true, strip ANTHROPIC_API_KEY from the claude subprocess env
@@ -181,7 +194,7 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       if (!dirty) return;
       dirty = false;
       await prisma.agentRun
-        .update({ where: { id: run.id }, data: { stdout: liveStdout.slice(0, 200_000), stderr: liveStderr.slice(0, 10_000) } })
+        .update({ where: { id: run.id }, data: { stdout: truncateStreamJson(liveStdout, 200_000), stderr: liveStderr.slice(0, 10_000) } })
         .catch(() => undefined);
     };
 
@@ -204,7 +217,7 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       data: {
         status: result.success ? "SUCCEEDED" : "FAILED",
         exitCode: result.exitCode,
-        stdout: result.stdout.slice(0, 200_000),
+        stdout: truncateStreamJson(result.stdout, 200_000),
         stderr: result.stderr.slice(0, 10_000),
         durationMs: result.durationMs,
         changedFiles: result.changedFiles as unknown as never,
