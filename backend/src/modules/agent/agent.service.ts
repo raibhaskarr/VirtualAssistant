@@ -1,6 +1,11 @@
 import os from "node:os";
 import path from "node:path";
+import fs from "node:fs";
+import { exec } from "node:child_process";
+import { promisify } from "node:util";
 import type { AgentTask, AgentRun } from "@prisma/client";
+
+const execAsync = promisify(exec);
 import {
   createClaudeCodeCli,
   createCodexCli,
@@ -31,6 +36,45 @@ const cliRegistry = {
 } as const;
 
 const WORKTREE_BASE = process.env["AGENT_WORKTREE_DIR"] ?? path.join(os.tmpdir(), "va-worktrees");
+const REPO_BASE = process.env["AGENT_REPO_DIR"] ?? path.join(os.homedir(), "tradesocio");
+
+/**
+ * Given a local path or a GitHub URL, ensure the repo exists locally and return its local path.
+ * If a URL is provided and the repo isn't cloned yet, clones it. If already cloned, fetches latest.
+ * Uses GITHUB_TOKEN env var for private repos.
+ */
+async function ensureRepo(repoPath: string): Promise<string> {
+  const isUrl = repoPath.startsWith("https://") || repoPath.startsWith("git@");
+
+  if (!isUrl) {
+    if (!fs.existsSync(repoPath)) {
+      throw Object.assign(new Error(`Repository path not found: ${repoPath}`), { statusCode: 400 });
+    }
+    return repoPath;
+  }
+
+  // Derive a stable local path from the URL: ~/tradesocio/<repo-name>
+  const repoName = repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo";
+  const localPath = path.join(REPO_BASE, repoName);
+
+  // Inject token for private GitHub repos
+  const token = process.env["GITHUB_TOKEN"];
+  const cloneUrl =
+    token && repoPath.startsWith("https://github.com/")
+      ? repoPath.replace("https://github.com/", `https://${token}@github.com/`)
+      : repoPath;
+
+  if (fs.existsSync(path.join(localPath, ".git"))) {
+    logger.info({ localPath }, "repo exists — fetching latest");
+    await execAsync(`git -C "${localPath}" fetch origin`).catch(() => undefined);
+  } else {
+    logger.info({ repoPath, localPath }, "cloning repo");
+    await fs.promises.mkdir(REPO_BASE, { recursive: true });
+    await execAsync(`git clone "${cloneUrl}" "${localPath}"`);
+  }
+
+  return localPath;
+}
 
 export type TaskWithRuns = AgentTask & { runs: AgentRun[] };
 
@@ -115,7 +159,8 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
   logger.info({ runId: run.id, agent: run.agent, worktreePath }, "agent run starting");
 
   try {
-    await createWorktree({ repoPath: task.repoPath, worktreePath, branch: branchName });
+    const localRepoPath = await ensureRepo(task.repoPath);
+    await createWorktree({ repoPath: localRepoPath, worktreePath, branch: branchName });
 
     // Accumulate stdout/stderr and flush to DB every 3s so the UI can show live progress.
     let liveStdout = "";
@@ -164,7 +209,9 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       .update({ where: { id: run.id }, data: { status: "FAILED", error: message, completedAt: new Date() } })
       .catch(() => undefined);
   } finally {
-    await removeWorktree({ repoPath: task.repoPath, worktreePath, deleteBranch: branchName }).catch((err) => {
+    const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
+      : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+    await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: branchName }).catch((err) => {
       logger.warn({ err, worktreePath }, "worktree cleanup failed — manual cleanup may be needed");
     });
   }

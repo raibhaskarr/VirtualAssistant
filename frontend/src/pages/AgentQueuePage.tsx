@@ -234,9 +234,10 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
           />
         </div>
         <div>
-          <label className="block text-xs font-medium text-zinc-500 mb-1">Repository path *</label>
-          <input className={inp} placeholder="/home/tsadmin/tradesocio/YourRepo" value={form.repoPath}
+          <label className="block text-xs font-medium text-zinc-500 mb-1">Repository *</label>
+          <input className={inp} placeholder="https://github.com/org/repo or /local/path" value={form.repoPath}
             onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} required />
+          <p className="text-xs text-zinc-400 mt-1">GitHub URL will be cloned automatically.</p>
         </div>
         <div>
           <label className="block text-xs font-medium text-zinc-500 mb-2">Agents</label>

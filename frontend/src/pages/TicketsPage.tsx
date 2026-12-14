@@ -365,19 +365,19 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
         <div className="bg-zinc-50 rounded-xl border border-zinc-200 p-4 mb-3 space-y-3">
           <div>
             <label className="block text-xs font-medium text-zinc-500 mb-1">Repository</label>
-            {repos.length > 0 ? (
-              <select value={form.repoPath} onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} className={inp}>
-                {repos.map((r) => <option key={r.path} value={r.path}>{r.name} — {r.path}</option>)}
-                <option value="">Other (enter below)</option>
-              </select>
-            ) : (
-              <input className={inp} placeholder="/home/tsadmin/tradesocio/YourRepo" value={form.repoPath}
-                onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} />
+            <input
+              list="repo-suggestions"
+              className={inp}
+              placeholder="https://github.com/org/repo or /local/path"
+              value={form.repoPath}
+              onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))}
+            />
+            {repos.length > 0 && (
+              <datalist id="repo-suggestions">
+                {repos.map((r) => <option key={r.path} value={r.path}>{r.name}</option>)}
+              </datalist>
             )}
-            {form.repoPath === "" && repos.length > 0 && (
-              <input className={cn(inp, "mt-2")} placeholder="Enter repo path manually" value=""
-                onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} />
-            )}
+            <p className="text-xs text-zinc-400 mt-1">Pick a cloned repo or paste a GitHub URL — it will be cloned automatically.</p>
           </div>
           <div>
             <label className="block text-xs font-medium text-zinc-500 mb-1">Agent</label>
