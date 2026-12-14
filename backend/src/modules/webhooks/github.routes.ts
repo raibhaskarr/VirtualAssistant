@@ -28,7 +28,14 @@ async function extractAndSaveSignals(entryId: string, userId: string, text: stri
   try { signals = JSON.parse(raw); if (!Array.isArray(signals)) return; } catch { return; }
 
   const entry = await prisma.entry.findUnique({ where: { id: entryId }, select: { createdAt: true, metadata: true } });
+  const entryMeta = (entry?.metadata ?? {}) as Record<string, unknown>;
   for (const sig of signals) {
+    const richMeta: Record<string, unknown> = { summary: sig.summary, source };
+    if (entryMeta["repo"])      richMeta["repo"]      = entryMeta["repo"];
+    if (entryMeta["prNumber"])  richMeta["prNumber"]  = entryMeta["prNumber"];
+    if (entryMeta["prUrl"])     richMeta["prUrl"]      = entryMeta["prUrl"];
+    if (entryMeta["author"])    richMeta["author"]    = entryMeta["author"];
+    if (entryMeta["mergedAt"])  richMeta["mergedAt"]  = entryMeta["mergedAt"];
     await prisma.signal.create({
       data: {
         userId,
@@ -36,7 +43,7 @@ async function extractAndSaveSignals(entryId: string, userId: string, text: stri
         topic: sig.topic,
         confidence: sig.confidence,
         urgency: sig.urgency,
-        metadata: { summary: sig.summary, source },
+        metadata: richMeta as never,
         createdAt: entry?.createdAt ?? new Date(),
       },
     });
@@ -73,7 +80,7 @@ function userLogin(payload: Payload): string {
 function buildEntry(
   event: string,
   payload: Payload,
-): { text: string; title: string; tags: string[] } | null {
+): { text: string; title: string; tags: string[]; extraMeta?: Record<string, unknown> } | null {
   switch (event) {
     case "push": {
       const branch = String(payload.ref ?? "").replace(/^refs\/heads\//, "");
@@ -95,8 +102,9 @@ function buildEntry(
       const action = String(payload.action ?? "");
       const merged = action === "closed" && Boolean(pr.merged);
       const verb = merged ? "merged" : action;
+      const prAuthor = String((pr.user as Payload | undefined)?.login ?? userLogin(payload));
       const text = [
-        `PR #${pr.number} ${verb} in ${repo(payload)} by ${userLogin(payload)}`,
+        `PR #${pr.number} ${verb} in ${repo(payload)} by ${prAuthor}`,
         `Title: ${pr.title}`,
         `Branch: ${(pr.head as Payload | undefined)?.ref} → ${(pr.base as Payload | undefined)?.ref}`,
         pr.body ? `\n${String(pr.body).slice(0, 1000)}` : "",
@@ -106,7 +114,17 @@ function buildEntry(
       const tags = ["github", "pr", verb === "merged" ? "merged" : action].filter(
         (t) => ["github", "pr", "opened", "closed", "merged", "edited"].includes(t),
       );
-      return { text, title: `PR #${pr.number}: ${pr.title}`, tags };
+      return {
+        text,
+        title: `PR #${pr.number}: ${pr.title}`,
+        tags,
+        extraMeta: {
+          prNumber: pr.number,
+          prUrl: pr.html_url,
+          author: prAuthor,
+          mergedAt: pr.merged_at ?? null,
+        },
+      };
     }
 
     case "issues": {
@@ -232,6 +250,7 @@ githubWebhookRouter.post("/webhooks/github", async (req: Request, res: Response)
         githubEvent: event,
         repo: repo(payload),
         deliveryId: req.headers["x-github-delivery"],
+        ...(built.extraMeta ?? {}),
       },
       userId: user.id,
     });
