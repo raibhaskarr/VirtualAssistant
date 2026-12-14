@@ -227,8 +227,17 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
     });
 
     // Push implement branch to remote so a PR can be created after cleanup.
+    // Use token-authenticated URL so this works regardless of how origin is configured.
     if (result.success && (run.phase as AgentRunPhase) === "implement") {
-      await execAsync(`git -C "${worktreePath}" push origin "${branchName}" --force-with-lease`)
+      const ghToken = process.env["GITHUB_TOKEN"];
+      const { stdout: remoteOut } = await execAsync(`git -C "${worktreePath}" remote get-url origin`).catch(() => ({ stdout: "" }));
+      const rawRemote = remoteOut.trim()
+        .replace(/^git@github\.com:/, "https://github.com/")
+        .replace(/\.git$/, "");
+      const pushUrl = ghToken && rawRemote.includes("github.com")
+        ? rawRemote.replace("https://github.com/", `https://${ghToken}@github.com/`) + ".git"
+        : "origin";
+      await execAsync(`git -C "${worktreePath}" push "${pushUrl}" "${branchName}" --force-with-lease`)
         .then(() => logger.info({ runId: run.id, branchName }, "implement branch pushed to remote"))
         .catch((err) => logger.warn({ err, branchName }, "branch push failed — PR creation will not be available"));
     }
@@ -294,13 +303,33 @@ export async function createPrForTask(
     "X-GitHub-Api-Version": "2022-11-28",
   };
 
-  // Verify branch exists on remote before attempting PR
+  // Verify branch exists on remote before attempting PR; try to push locally if not.
   const branchCheck = await fetch(`https://api.github.com/repos/${ownerRepo}/branches/${encodeURIComponent(branchName)}`, { headers: ghHeaders });
   if (!branchCheck.ok) {
-    throw Object.assign(
-      new Error(`Branch "${branchName}" not found on GitHub. The implement run may have finished before auto-push was deployed — please re-run the agent task.`),
-      { statusCode: 400 }
-    );
+    // Attempt recovery: push from local repo if the branch still exists there.
+    const localPath = task.repoPath.startsWith("https://")
+      ? path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo")
+      : fs.existsSync(task.repoPath)
+        ? task.repoPath
+        : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+
+    let recovered = false;
+    if (fs.existsSync(localPath)) {
+      const { stdout: branchList } = await execAsync(`git -C "${localPath}" branch --list "${branchName}"`).catch(() => ({ stdout: "" }));
+      if (branchList.trim()) {
+        const pushUrl = `https://${token}@github.com/${ownerRepo}.git`;
+        recovered = await execAsync(`git -C "${localPath}" push "${pushUrl}" "${branchName}" --force-with-lease`)
+          .then(() => { logger.info({ branchName }, "recovered: pushed local branch to GitHub for PR"); return true; })
+          .catch((err) => { logger.warn({ err, branchName }, "recovery push failed"); return false; });
+      }
+    }
+
+    if (!recovered) {
+      throw Object.assign(
+        new Error(`Branch "${branchName}" not found on GitHub. Please create a new agent task to re-run the implementation.`),
+        { statusCode: 400 }
+      );
+    }
   }
 
   const prRes = await fetch(`https://api.github.com/repos/${ownerRepo}/pulls`, {
