@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api, type Ticket, type TicketComment, type TicketStatus, type TicketPriority, type TicketIssueType, type TodoItem, type AgentTask, type AgentName } from "../api";
 import { TRADESOCIO_REPOS, repoFromLabels, repoToLabel } from "../lib/repos";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, Bug, Star, Zap, ClipboardList, Wrench, CheckSquare, Bot, Play, RefreshCw, Terminal, ChevronRight } from "lucide-react";
+import { Plus, X, ChevronDown, Bug, Star, Zap, ClipboardList, Wrench, CheckSquare, Bot, Play, RefreshCw, Terminal, ChevronRight, CheckCircle, FlaskConical } from "lucide-react";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -426,26 +426,66 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
           {tasks.map((task) => {
             const latestRun = task.runs[task.runs.length - 1];
             const isRunning = task.status === "RUNNING" || task.status === "PENDING";
+            const planRun = task.runs.find((r) => r.phase === "plan" && r.status === "SUCCEEDED");
+            const hasImplementRun = task.runs.some((r) => r.phase === "implement");
+            const awaitingApproval = !!planRun && !hasImplementRun;
+
+            // Parse Claude's JSON output to get readable proposal text
+            let planResult: string | null = null;
+            if (planRun?.stdout) {
+              try { planResult = (JSON.parse(planRun.stdout) as { result?: string }).result ?? null; }
+              catch { planResult = planRun.stdout; }
+            }
+
             return (
-              <div key={task.id} className="bg-zinc-50 border border-zinc-200 rounded-lg overflow-hidden">
+              <div key={task.id} className={cn("border rounded-lg overflow-hidden", awaitingApproval ? "border-indigo-200 bg-indigo-50/30" : "border-zinc-200 bg-zinc-50")}>
                 <div className="flex items-center gap-2 px-3 py-2">
                   <Bot size={12} className={cn("shrink-0", isRunning ? "text-blue-500 animate-pulse" : "text-zinc-400")} />
                   <span className="text-xs text-zinc-700 flex-1 truncate font-medium">{task.title}</span>
+                  {awaitingApproval && (
+                    <span className="flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 shrink-0">
+                      <FlaskConical size={10} /> Plan ready
+                    </span>
+                  )}
                   <span className={cn("text-xs font-medium px-2 py-0.5 rounded-full shrink-0", STATUS_RUN_COLOR[task.status] ?? STATUS_RUN_COLOR.PENDING)}>
                     {task.status}
                   </span>
                 </div>
-                {latestRun && (
+
+                {/* Plan proposal preview */}
+                {awaitingApproval && planResult && (
+                  <div className="px-3 pb-2">
+                    <p className="text-xs text-zinc-600 leading-relaxed bg-white border border-indigo-100 rounded-lg p-2.5 max-h-32 overflow-y-auto whitespace-pre-wrap">
+                      {planResult}
+                    </p>
+                  </div>
+                )}
+
+                {latestRun && !awaitingApproval && (
                   <div className="px-3 pb-2 flex items-center gap-2 text-xs text-zinc-400">
                     <span>{latestRun.agent}</span>
                     {latestRun.durationMs != null && <span>· {(latestRun.durationMs / 1000).toFixed(1)}s</span>}
-                    {latestRun.changedFiles.length > 0 && (
-                      <span className="text-emerald-600">· {latestRun.changedFiles.length} files changed</span>
-                    )}
+                    {latestRun.changedFiles.length > 0 && <span className="text-emerald-600">· {latestRun.changedFiles.length} files changed</span>}
                     {latestRun.error && <span className="text-red-500 truncate">· {latestRun.error}</span>}
                   </div>
                 )}
-                <div className="border-t border-zinc-100 px-3 py-1.5">
+
+                <div className="border-t border-zinc-100 px-3 py-1.5 flex items-center gap-3">
+                  {awaitingApproval && (
+                    <button
+                      onClick={async () => {
+                        try {
+                          const { task: updated } = await api.approveAgentTask(task.id);
+                          setTasks((prev) => prev.map((t) => t.id === updated.id ? updated : t));
+                        } catch (err) {
+                          alert(err instanceof Error ? err.message : "Failed to approve");
+                        }
+                      }}
+                      className="flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg transition-colors"
+                    >
+                      <CheckCircle size={11} /> Approve & Implement
+                    </button>
+                  )}
                   <button
                     onClick={() => navigate("/agent-queue")}
                     className="flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800"
