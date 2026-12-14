@@ -14,19 +14,21 @@ let tokenExpiry = 0;
 let currentRefresh = REFRESH_TOKEN ?? "";
 
 async function getToken(): Promise<string | null> {
-  if (!TENANT_ID || !CLIENT_ID || !CLIENT_SECRET || !currentRefresh) return null;
+  if (!TENANT_ID || !CLIENT_ID || !currentRefresh) return null;
   if (cachedToken && Date.now() < tokenExpiry - 60_000) return cachedToken;
+
+  // Public client app — do NOT send client_secret (causes AADSTS700025)
+  const params: Record<string, string> = {
+    grant_type: "refresh_token",
+    client_id: CLIENT_ID,
+    refresh_token: currentRefresh,
+    scope: "https://graph.microsoft.com/.default offline_access",
+  };
 
   const res = await fetch(`https://login.microsoftonline.com/${TENANT_ID}/oauth2/v2.0/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "refresh_token",
-      client_id: CLIENT_ID,
-      client_secret: CLIENT_SECRET,
-      refresh_token: currentRefresh,
-      scope: "https://graph.microsoft.com/.default offline_access",
-    }).toString(),
+    body: new URLSearchParams(params).toString(),
   });
   const data = await res.json() as { access_token?: string; refresh_token?: string; expires_in?: number };
   if (!data.access_token) return null;

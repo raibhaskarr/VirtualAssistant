@@ -11,7 +11,7 @@ async function main() {
   const tokenRes = await fetch(`https://login.microsoftonline.com/${TENANT_ID}/oauth2/v2.0/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "refresh_token", client_id: CLIENT_ID, client_secret: CLIENT_SECRET, refresh_token: REFRESH_TOKEN, scope: "https://graph.microsoft.com/.default offline_access" }).toString(),
+    body: new URLSearchParams({ grant_type: "refresh_token", client_id: CLIENT_ID, refresh_token: REFRESH_TOKEN, scope: "https://graph.microsoft.com/.default offline_access" }).toString(),
   });
   const tokenData = await tokenRes.json() as Record<string, unknown>;
   if (!tokenData["access_token"]) { console.error("Token failed:", JSON.stringify(tokenData)); process.exit(1); }
