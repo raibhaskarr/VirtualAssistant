@@ -229,8 +229,17 @@ function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: bool
 
 function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void; onClose: () => void }) {
   const [form, setForm] = useState({ title: "", description: "", repoPath: "", agents: ["claude-code"] as AgentName[] });
+  const [repos, setRepos] = useState<{ name: string; path: string; remoteUrl: string | null }[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    api.listAgentRepos().then(({ repos: r }) => {
+      setRepos(r);
+      if (r.length > 0 && !form.repoPath) setForm((f) => ({ ...f, repoPath: r[0].path }));
+    }).catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -283,9 +292,34 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
         </div>
         <div>
           <label className="block text-xs font-medium text-zinc-500 mb-1">Repository *</label>
-          <input className={inp} placeholder="https://github.com/org/repo or /local/path" value={form.repoPath}
-            onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} required />
-          <p className="text-xs text-zinc-400 mt-1">GitHub URL will be cloned automatically.</p>
+          <input
+            list="aq-repo-suggestions"
+            className={inp}
+            placeholder="https://github.com/org/repo or /local/path"
+            value={form.repoPath}
+            onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))}
+            required
+          />
+          {repos.length > 0 && (
+            <datalist id="aq-repo-suggestions">
+              {repos.map((r) => (
+                <option key={r.path} value={r.path}>
+                  {r.name}{r.remoteUrl ? ` — ${r.remoteUrl.replace("https://github.com/", "")}` : ""}
+                </option>
+              ))}
+            </datalist>
+          )}
+          {(() => {
+            const matched = repos.find((r) => r.path === form.repoPath);
+            const url = matched?.remoteUrl ?? (form.repoPath.startsWith("https://") ? form.repoPath : null);
+            return url ? (
+              <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-indigo-500 hover:text-indigo-700 mt-1">
+                ↗ {url.replace("https://github.com/", "github.com/")}
+              </a>
+            ) : (
+              <p className="text-xs text-zinc-400 mt-1">GitHub URL will be cloned automatically.</p>
+            );
+          })()}
         </div>
         <div>
           <label className="block text-xs font-medium text-zinc-500 mb-2">Agents</label>

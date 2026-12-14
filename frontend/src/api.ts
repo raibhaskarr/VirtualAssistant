@@ -215,7 +215,7 @@ export const api = {
 
   listTicketAgentTasks: (ticketId: string) => request<{ tasks: AgentTask[] }>(`/agent/tasks/by-ticket/${ticketId}`),
 
-  listAgentRepos: () => request<{ repos: { name: string; path: string }[] }>("/agent/repos"),
+  listAgentRepos: () => request<{ repos: { name: string; path: string; remoteUrl: string | null }[] }>("/agent/repos"),
 
   listTickets: (filters?: { status?: TicketStatus; issueType?: TicketIssueType; limit?: number }) => {
     const params = new URLSearchParams();

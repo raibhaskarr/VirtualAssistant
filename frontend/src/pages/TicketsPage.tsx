@@ -280,7 +280,7 @@ const STATUS_RUN_COLOR: Record<string, string> = {
 function AgentSection({ ticket }: { ticket: Ticket }) {
   const navigate = useNavigate();
   const [tasks, setTasks] = useState<AgentTask[]>([]);
-  const [repos, setRepos] = useState<{ name: string; path: string }[]>([]);
+  const [repos, setRepos] = useState<{ name: string; path: string; remoteUrl: string | null }[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ repoPath: "", agents: ["claude-code"] as AgentName[] });
   const [submitting, setSubmitting] = useState(false);
@@ -375,10 +375,24 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
             />
             {repos.length > 0 && (
               <datalist id="repo-suggestions">
-                {repos.map((r) => <option key={r.path} value={r.path}>{r.name}</option>)}
+                {repos.map((r) => (
+                  <option key={r.path} value={r.path}>
+                    {r.name}{r.remoteUrl ? ` — ${r.remoteUrl.replace("https://github.com/", "")}` : ""}
+                  </option>
+                ))}
               </datalist>
             )}
-            <p className="text-xs text-zinc-400 mt-1">Pick a cloned repo or paste a GitHub URL — it will be cloned automatically.</p>
+            {(() => {
+              const matched = repos.find((r) => r.path === form.repoPath);
+              const url = matched?.remoteUrl ?? (form.repoPath.startsWith("https://") ? form.repoPath : null);
+              return url ? (
+                <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-indigo-500 hover:text-indigo-700 mt-1">
+                  ↗ {url.replace("https://github.com/", "github.com/")}
+                </a>
+              ) : (
+                <p className="text-xs text-zinc-400 mt-1">Pick a cloned repo or paste a GitHub URL — it will be cloned automatically.</p>
+              );
+            })()}
           </div>
           <div>
             <label className="block text-xs font-medium text-zinc-500 mb-1">Agent</label>

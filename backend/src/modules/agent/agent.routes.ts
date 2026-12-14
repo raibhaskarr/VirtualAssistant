@@ -26,24 +26,41 @@ agentRouter.get("/agent/supported", (_req: Request, res: Response) => {
   res.json({ agents: SUPPORTED_AGENTS });
 });
 
-// List local git repos the agent can work on
-agentRouter.get("/agent/repos", (_req: Request, res: Response) => {
-  const searchRoots = [
-    os.homedir(),
-    path.join(os.homedir(), "tradesocio"),
-  ];
-  const repos: { name: string; path: string }[] = [];
+// List local git repos the agent can work on, with their GitHub remote URLs
+agentRouter.get("/agent/repos", async (_req: Request, res: Response) => {
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const execFileAsync = promisify(execFile);
+
+  const searchRoots = [os.homedir(), path.join(os.homedir(), "tradesocio")];
+  const seen = new Set<string>();
+  const repoList: { name: string; path: string }[] = [];
+
   for (const root of searchRoots) {
     try {
       for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
         const full = path.join(root, entry.name);
-        if (fs.existsSync(path.join(full, ".git"))) {
-          repos.push({ name: entry.name, path: full });
+        if (!seen.has(full) && fs.existsSync(path.join(full, ".git"))) {
+          seen.add(full);
+          repoList.push({ name: entry.name, path: full });
         }
       }
     } catch { /* dir may not exist */ }
   }
+
+  const repos = await Promise.all(
+    repoList.map(async (r) => {
+      try {
+        const { stdout } = await execFileAsync("git", ["-C", r.path, "remote", "get-url", "origin"], { timeout: 3000 });
+        const remoteUrl = stdout.trim().replace(/^git@github\.com:/, "https://github.com/").replace(/\.git$/, "");
+        return { ...r, remoteUrl };
+      } catch {
+        return { ...r, remoteUrl: null };
+      }
+    })
+  );
+
   res.json({ repos });
 });
 
