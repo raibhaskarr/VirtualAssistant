@@ -252,6 +252,7 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
         description: form.description.trim(),
         repoPath: form.repoPath.trim(),
         agents: form.agents,
+        phase: "plan",
       });
       onCreated(task);
     } catch (err) {
