@@ -143,6 +143,25 @@ export interface DeploymentRecord {
   deployedBy: string;
 }
 
+export interface ProjectRepo {
+  id: string;
+  projectId: string;
+  name: string;
+  path: string;
+  remoteUrl: string | null;
+  createdAt: string;
+}
+
+export interface Project {
+  id: string;
+  userId: string;
+  name: string;
+  description: string;
+  repos: ProjectRepo[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type AgentName = "claude-code" | "codex" | "gemini-cli";
 export type AgentTaskStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED";
 export type AgentRunStatus = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED";
@@ -151,7 +170,7 @@ export interface AgentRun {
   id: string;
   taskId: string;
   agent: AgentName;
-  phase: "plan" | "implement";
+  phase: "plan" | "implement" | "review";
   status: AgentRunStatus;
   exitCode: number | null;
   stdout: string;
@@ -169,12 +188,16 @@ export interface AgentTask {
   title: string;
   description: string;
   repoPath: string;
+  number: number;
+  parentTaskId: string | null;
+  projectId: string | null;
   sourceEntryId: string | null;
   ticketId: string | null;
   status: AgentTaskStatus;
   createdAt: string;
   updatedAt: string;
   runs: AgentRun[];
+  subTasks?: AgentTask[];
 }
 
 export const api = {
@@ -203,7 +226,7 @@ export const api = {
 
   listRecent: (limit = 20) => request<{ entries: Entry[] }>(`/entries?limit=${limit}`),
 
-  createAgentTask: (data: { title: string; description: string; repoPath: string; agents: AgentName[]; phase?: "plan" | "implement"; sourceEntryId?: string; ticketId?: string }) =>
+  createAgentTask: (data: { title: string; description: string; repoPath?: string; agents: AgentName[]; phase?: "plan" | "implement" | "review"; sourceEntryId?: string; ticketId?: string; projectId?: string }) =>
     request<{ task: AgentTask }>("/agent/tasks", { method: "POST", body: JSON.stringify(data) }),
 
   approveAgentTask: (taskId: string, comment?: string) =>
@@ -297,5 +320,24 @@ export const api = {
     request<{ signal: Signal }>(`/signals/${id}/ticket`, {
       method: "PATCH",
       body: JSON.stringify({ ticketId }),
+    }),
+
+  // Projects
+  listProjects: () => request<{ projects: Project[] }>("/projects"),
+  createProject: (data: { name: string; description?: string }) =>
+    request<{ project: Project }>("/projects", { method: "POST", body: JSON.stringify(data) }),
+  getProject: (id: string) => request<{ project: Project }>(`/projects/${id}`),
+  updateProject: (id: string, data: { name?: string; description?: string }) =>
+    request<{ project: Project }>(`/projects/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteProject: (id: string) => request<void>(`/projects/${id}`, { method: "DELETE" }),
+  addProjectRepo: (projectId: string, data: { name: string; path: string; remoteUrl?: string }) =>
+    request<{ repo: ProjectRepo }>(`/projects/${projectId}/repos`, { method: "POST", body: JSON.stringify(data) }),
+  removeProjectRepo: (projectId: string, repoId: string) =>
+    request<void>(`/projects/${projectId}/repos/${repoId}`, { method: "DELETE" }),
+
+  // Signal grouping
+  suggestSignalGrouping: (signalIds: string[]) =>
+    request<{ groups: { title: string; description: string; signalIds: string[] }[] }>("/signals/suggest-grouping", {
+      method: "POST", body: JSON.stringify({ signalIds }),
     }),
 };

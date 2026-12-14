@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, type Ticket, type TicketComment, type TicketStatus, type TicketPriority, type TicketIssueType, type TodoItem, type AgentTask, type AgentName } from "../api";
+import { api, type Ticket, type TicketComment, type TicketStatus, type TicketPriority, type TicketIssueType, type TodoItem, type AgentTask, type AgentName, type Project } from "../api";
 import { TRADESOCIO_REPOS, repoFromLabels, repoToLabel } from "../lib/repos";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, Bug, Star, Zap, ClipboardList, Wrench, CheckSquare, Bot, Play, RefreshCw, Terminal, ChevronRight, CheckCircle, FlaskConical, GitPullRequest, ExternalLink } from "lucide-react";
+import { Plus, X, ChevronDown, Bug, Star, Zap, ClipboardList, Wrench, CheckSquare, Bot, Play, RefreshCw, Terminal, ChevronRight, CheckCircle, FlaskConical, GitPullRequest, ExternalLink, Layers, SearchCode } from "lucide-react";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -363,15 +363,24 @@ function TaskPrPanel({ task }: { task: AgentTask }) {
   );
 }
 
+function taskLabel(task: AgentTask): string {
+  return task.number != null ? `#${task.number}` : `#${task.id.slice(0, 8)}`;
+}
+
+type RunMode = "single" | "project";
+
 function AgentSection({ ticket }: { ticket: Ticket }) {
   const navigate = useNavigate();
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [repos, setRepos] = useState<{ name: string; path: string; remoteUrl: string | null }[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ repoPath: "", agents: ["claude-code"] as AgentName[] });
+  const [runMode, setRunMode] = useState<RunMode>("single");
+  const [form, setForm] = useState({ repoPath: "", agents: ["claude-code"] as AgentName[], projectId: "" });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [approvalComments, setApprovalComments] = useState<Record<string, string>>({});
+  const [creatingReview, setCreatingReview] = useState<Record<string, boolean>>({});
 
   const loadTasks = useCallback(async () => {
     try {
@@ -386,6 +395,10 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
       setRepos(r);
       if (r.length > 0) setForm((f) => ({ ...f, repoPath: r[0].path }));
     }).catch(() => {});
+    api.listProjects().then(({ projects: p }) => {
+      setProjects(p);
+      if (p.length > 0) setForm((f) => ({ ...f, projectId: p[0].id }));
+    }).catch(() => {});
   }, [loadTasks]);
 
   // Poll while any task is running
@@ -397,7 +410,8 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
   }, [tasks, loadTasks]);
 
   const handleStart = async () => {
-    if (!form.repoPath) return;
+    if (runMode === "single" && !form.repoPath) return;
+    if (runMode === "project" && !form.projectId) return;
     setSubmitting(true);
     setError("");
     try {
@@ -407,20 +421,51 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
         ticket.labels.length ? `Labels: ${ticket.labels.join(", ")}` : "",
       ].filter(Boolean).join("\n\n");
 
-      const { task } = await api.createAgentTask({
-        title: ticket.title,
-        description: instructions,
-        repoPath: form.repoPath,
-        agents: form.agents,
-        phase: "plan",
-        ticketId: ticket.id,
-      });
+      const payload =
+        runMode === "project"
+          ? {
+              title: ticket.title,
+              description: instructions,
+              agents: form.agents,
+              phase: "plan" as const,
+              ticketId: ticket.id,
+              projectId: form.projectId,
+            }
+          : {
+              title: ticket.title,
+              description: instructions,
+              repoPath: form.repoPath,
+              agents: form.agents,
+              phase: "plan" as const,
+              ticketId: ticket.id,
+            };
+
+      const { task } = await api.createAgentTask(payload);
       setTasks((prev) => [task, ...prev]);
       setShowForm(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start agent.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleRequestReview = async (task: AgentTask) => {
+    setCreatingReview((prev) => ({ ...prev, [task.id]: true }));
+    try {
+      const { task: reviewTask } = await api.createAgentTask({
+        title: task.title,
+        description: task.description,
+        repoPath: task.repoPath || undefined,
+        agents: form.agents,
+        phase: "review",
+        ticketId: ticket.id,
+      });
+      setTasks((prev) => [reviewTask, ...prev]);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to request review.");
+    } finally {
+      setCreatingReview((prev) => ({ ...prev, [task.id]: false }));
     }
   };
 
@@ -451,36 +496,88 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
       {/* Launch form */}
       {showForm && (
         <div className="bg-zinc-50 rounded-xl border border-zinc-200 p-4 mb-3 space-y-3">
+          {/* Run mode toggle */}
           <div>
-            <label className="block text-xs font-medium text-zinc-500 mb-1">Repository</label>
-            <input
-              list="repo-suggestions"
-              className={inp}
-              placeholder="https://github.com/org/repo or /local/path"
-              value={form.repoPath}
-              onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))}
-            />
-            {repos.length > 0 && (
-              <datalist id="repo-suggestions">
-                {repos.map((r) => (
-                  <option key={r.path} value={r.path}>
-                    {r.name}{r.remoteUrl ? ` — ${r.remoteUrl.replace("https://github.com/", "")}` : ""}
-                  </option>
-                ))}
-              </datalist>
-            )}
-            {(() => {
-              const matched = repos.find((r) => r.path === form.repoPath);
-              const url = matched?.remoteUrl ?? (form.repoPath.startsWith("https://") ? form.repoPath : null);
-              return url ? (
-                <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-indigo-500 hover:text-indigo-700 mt-1">
-                  ↗ {url.replace("https://github.com/", "github.com/")}
-                </a>
-              ) : (
-                <p className="text-xs text-zinc-400 mt-1">Pick a cloned repo or paste a GitHub URL — it will be cloned automatically.</p>
-              );
-            })()}
+            <label className="block text-xs font-medium text-zinc-500 mb-1">Run mode</label>
+            <div className="flex gap-1.5">
+              {(["single", "project"] as RunMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setRunMode(mode)}
+                  className={cn(
+                    "text-xs px-3 py-1.5 rounded-full border transition-colors font-medium capitalize",
+                    runMode === mode
+                      ? "bg-indigo-600 text-white border-indigo-600"
+                      : "border-zinc-200 text-zinc-500 hover:border-zinc-400"
+                  )}
+                >
+                  {mode === "single" ? "Single repo" : "Project"}
+                </button>
+              ))}
+            </div>
           </div>
+
+          {runMode === "single" ? (
+            <div>
+              <label className="block text-xs font-medium text-zinc-500 mb-1">Repository</label>
+              <input
+                list="repo-suggestions"
+                className={inp}
+                placeholder="https://github.com/org/repo or /local/path"
+                value={form.repoPath}
+                onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))}
+              />
+              {repos.length > 0 && (
+                <datalist id="repo-suggestions">
+                  {repos.map((r) => (
+                    <option key={r.path} value={r.path}>
+                      {r.name}{r.remoteUrl ? ` — ${r.remoteUrl.replace("https://github.com/", "")}` : ""}
+                    </option>
+                  ))}
+                </datalist>
+              )}
+              {(() => {
+                const matched = repos.find((r) => r.path === form.repoPath);
+                const url = matched?.remoteUrl ?? (form.repoPath.startsWith("https://") ? form.repoPath : null);
+                return url ? (
+                  <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-indigo-500 hover:text-indigo-700 mt-1">
+                    ↗ {url.replace("https://github.com/", "github.com/")}
+                  </a>
+                ) : (
+                  <p className="text-xs text-zinc-400 mt-1">Pick a cloned repo or paste a GitHub URL — it will be cloned automatically.</p>
+                );
+              })()}
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium text-zinc-500 mb-1">Project</label>
+              {projects.length === 0 ? (
+                <p className="text-xs text-zinc-400 italic">No projects yet. Create one on the Projects page.</p>
+              ) : (
+                <select
+                  className={inp}
+                  value={form.projectId}
+                  onChange={(e) => setForm((f) => ({ ...f, projectId: e.target.value }))}
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.repos.length} {p.repos.length === 1 ? "repo" : "repos"})
+                    </option>
+                  ))}
+                </select>
+              )}
+              {form.projectId && (() => {
+                const proj = projects.find((p) => p.id === form.projectId);
+                return proj && proj.repos.length > 0 ? (
+                  <p className="text-xs text-zinc-400 mt-1">
+                    Runs on: {proj.repos.map((r) => r.name).join(", ")}
+                  </p>
+                ) : null;
+              })()}
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-medium text-zinc-500 mb-1">Agent</label>
             <div className="flex gap-2">
@@ -507,7 +604,7 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
           <div className="flex gap-2">
             <button
               onClick={handleStart}
-              disabled={submitting || !form.repoPath}
+              disabled={submitting || (runMode === "single" ? !form.repoPath : !form.projectId)}
               className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-lg font-medium transition-colors"
             >
               <Play size={11} /> {submitting ? "Starting…" : "Start agent"}
@@ -530,6 +627,9 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
             const planRun = task.runs.find((r) => r.phase === "plan" && r.status === "SUCCEEDED");
             const hasImplementRun = task.runs.some((r) => r.phase === "implement");
             const awaitingApproval = !!planRun && !hasImplementRun;
+            const isDone = task.status === "DONE";
+            const hasImplementSuccess = task.runs.some((r) => r.phase === "implement" && r.status === "SUCCEEDED");
+            const hasSubTasks = task.subTasks && task.subTasks.length > 0;
 
             // Parse Claude's stream-json output (NDJSON) to get readable proposal text
             let planResult: string | null = null;
@@ -552,7 +652,13 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
               <div key={task.id} className={cn("border rounded-lg overflow-hidden", awaitingApproval ? "border-indigo-200 bg-indigo-50/30" : "border-zinc-200 bg-zinc-50")}>
                 <div className="flex items-center gap-2 px-3 py-2">
                   <Bot size={12} className={cn("shrink-0", isRunning ? "text-blue-500 animate-pulse" : "text-zinc-400")} />
+                  <span className="text-xs font-mono text-zinc-400 shrink-0">{taskLabel(task)}</span>
                   <span className="text-xs text-zinc-700 flex-1 truncate font-medium">{task.title}</span>
+                  {hasSubTasks && (
+                    <span className="flex items-center gap-0.5 text-xs font-medium px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600 shrink-0">
+                      <Layers size={9} /> Project
+                    </span>
+                  )}
                   {awaitingApproval && (
                     <span className="flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 shrink-0">
                       <FlaskConical size={10} /> Plan ready
@@ -562,6 +668,26 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
                     {task.status}
                   </span>
                 </div>
+
+                {/* Sub-tasks mini list */}
+                {hasSubTasks && (
+                  <div className="px-3 pb-1.5 space-y-0.5">
+                    {task.subTasks!.map((sub) => (
+                      <div key={sub.id} className="flex items-center gap-1.5 text-xs text-zinc-500">
+                        <span className={cn("w-1.5 h-1.5 rounded-full shrink-0",
+                          sub.status === "DONE" ? "bg-emerald-500" :
+                          sub.status === "RUNNING" ? "bg-blue-500" :
+                          sub.status === "FAILED" ? "bg-red-500" : "bg-zinc-300"
+                        )} />
+                        <span className="font-mono text-zinc-400">{taskLabel(sub)}</span>
+                        <span className="truncate">{sub.repoPath ? sub.repoPath.split("/").pop() : sub.title}</span>
+                        <span className={cn("px-1.5 py-0.5 rounded-full text-xs font-medium ml-auto shrink-0", STATUS_RUN_COLOR[sub.status] ?? STATUS_RUN_COLOR.PENDING)}>
+                          {sub.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {/* Plan proposal preview */}
                 {awaitingApproval && planResult && (
@@ -607,16 +733,27 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
                       </button>
                     </div>
                   )}
-                  <button
-                    onClick={() => navigate("/agent-queue")}
-                    className="flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800"
-                  >
-                    <Terminal size={11} /> View full logs <ChevronRight size={11} />
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      onClick={() => navigate("/agent-queue")}
+                      className="flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800"
+                    >
+                      <Terminal size={11} /> View full logs <ChevronRight size={11} />
+                    </button>
+                    {isDone && (
+                      <button
+                        onClick={() => handleRequestReview(task)}
+                        disabled={creatingReview[task.id]}
+                        className="flex items-center gap-1 text-xs font-medium text-purple-600 hover:text-purple-800 hover:bg-purple-50 px-2 py-0.5 rounded-lg transition-colors disabled:opacity-40"
+                      >
+                        <SearchCode size={11} /> {creatingReview[task.id] ? "Requesting…" : "Request Code Review"}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* PR creation — shown when implement run succeeded */}
-                {task.status === "DONE" && task.runs.some((r) => r.phase === "implement" && r.status === "SUCCEEDED") && (
+                {isDone && hasImplementSuccess && (
                   <TaskPrPanel task={task} />
                 )}
               </div>

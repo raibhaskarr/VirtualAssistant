@@ -14,6 +14,7 @@ import { ticketsRouter } from "./modules/tickets/tickets.routes";
 import { githubWebhookRouter } from "./modules/webhooks/github.routes";
 import { deploymentsRouter } from "./modules/deployments/deployments.routes";
 import { testRouter } from "./modules/test/test.routes";
+import { projectRouter } from "./modules/project/project.routes";
 
 export function createApp(): express.Express {
   const app = express();
@@ -34,6 +35,7 @@ export function createApp(): express.Express {
   app.use("/api", ticketsRouter);
   app.use("/api", deploymentsRouter);
   app.use("/api", testRouter);
+  app.use("/api", projectRouter);
 
   const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     if (err instanceof ZodError) {

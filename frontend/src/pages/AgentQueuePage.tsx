@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { api, type AgentTask, type AgentRun, type AgentName } from "../api";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, CheckCircle, FlaskConical, GitPullRequest, ExternalLink } from "lucide-react";
+import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, CheckCircle, FlaskConical, GitPullRequest, ExternalLink, Hash, Layers, SearchCode } from "lucide-react";
 
 const AGENT_OPTIONS: { value: AgentName; label: string; color: string }[] = [
   { value: "claude-code", label: "Claude Code", color: "bg-orange-100 text-orange-700" },
@@ -80,6 +80,7 @@ function parseClaudeOutput(stdout: string): { result: string | null; liveText: s
 function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: string) => void }) {
   const isRunning = run.status === "RUNNING";
   const isPlan = run.phase === "plan";
+  const isReview = run.phase === "review";
   const isPlanDone = isPlan && run.status === "SUCCEEDED";
   const [logsOpen, setLogsOpen] = useState(isRunning || isPlanDone);
   const [rawOpen, setRawOpen] = useState(false);
@@ -101,12 +102,16 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: stri
   }, [isRunning, isPlanDone]);
 
   return (
-    <div className={cn("border rounded-lg bg-white overflow-hidden", isPlan ? "border-indigo-200" : "border-zinc-200")}>
+    <div className={cn("border rounded-lg bg-white overflow-hidden", isPlan ? "border-indigo-200" : isReview ? "border-purple-200" : "border-zinc-200")}>
       <div className="flex items-center gap-3 px-4 py-2.5">
         <AgentBadge agent={run.agent} />
         {isPlan ? (
           <span className="flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600">
             <FlaskConical size={10} /> Plan
+          </span>
+        ) : isReview ? (
+          <span className="flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-purple-50 text-purple-600">
+            <SearchCode size={10} /> Code Review
           </span>
         ) : (
           <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600">Implement</span>
@@ -226,11 +231,18 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: stri
   );
 }
 
+// ── Task number helper ────────────────────────────────────────────────────────
+
+function taskLabel(task: AgentTask): string {
+  return task.number != null ? `#${task.number}` : `#${task.id.slice(0, 8)}`;
+}
+
 // ── Task card ─────────────────────────────────────────────────────────────────
 
 function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: boolean; onClick: () => void }) {
   const latestRun = task.runs[task.runs.length - 1];
   const isRunning = task.status === "RUNNING";
+  const hasSubTasks = task.subTasks && task.subTasks.length > 0;
 
   return (
     <button
@@ -243,17 +255,41 @@ function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: bool
       <div className="flex items-start gap-2 mb-1.5">
         <Bot size={14} className={cn("shrink-0 mt-0.5", isRunning ? "text-blue-500 animate-pulse" : "text-zinc-400")} />
         <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
+            <span className="text-xs font-mono text-zinc-400">{taskLabel(task)}</span>
+            {hasSubTasks && (
+              <span className="flex items-center gap-0.5 text-xs font-medium px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600">
+                <Layers size={9} /> Project task
+              </span>
+            )}
+          </div>
           <p className={cn("text-sm font-medium truncate", selected ? "text-indigo-900" : "text-zinc-800")}>{task.title}</p>
-          <p className="text-xs text-zinc-400 truncate mt-0.5">{task.repoPath}</p>
+          {task.repoPath && <p className="text-xs text-zinc-400 truncate mt-0.5">{task.repoPath}</p>}
           {task.ticketId && (
-            <Link to="/tickets" className="inline-flex items-center gap-1 text-xs text-indigo-500 hover:text-indigo-700 mt-0.5">
+            <Link to="/tickets" onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-1 text-xs text-indigo-500 hover:text-indigo-700 mt-0.5">
               <Ticket size={10} /> From ticket
             </Link>
           )}
         </div>
         <StatusBadge status={task.status} />
       </div>
-      <div className="flex items-center gap-2 pl-5">
+      {/* Sub-tasks mini list */}
+      {hasSubTasks && (
+        <div className="pl-5 mt-1.5 space-y-0.5">
+          {task.subTasks!.map((sub) => (
+            <div key={sub.id} className="flex items-center gap-1.5 text-xs text-zinc-500">
+              <span className={cn("w-1.5 h-1.5 rounded-full shrink-0",
+                sub.status === "DONE" ? "bg-emerald-500" :
+                sub.status === "RUNNING" ? "bg-blue-500" :
+                sub.status === "FAILED" ? "bg-red-500" : "bg-zinc-300"
+              )} />
+              <span className="font-mono text-zinc-400">{taskLabel(sub)}</span>
+              <span className="truncate">{sub.repoPath ? sub.repoPath.split("/").pop() : sub.title}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center gap-2 pl-5 mt-1">
         {latestRun && <AgentBadge agent={latestRun.agent} />}
         <span className="text-xs text-zinc-400 ml-auto">{timeAgo(task.createdAt)}</span>
       </div>
@@ -547,11 +583,22 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
       <div className="flex items-start gap-3 px-5 py-4 border-b border-zinc-100 bg-white">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1 flex-wrap">
+            <span className="text-xs font-mono font-semibold text-zinc-500 flex items-center gap-0.5">
+              <Hash size={11} />{task.number != null ? task.number : task.id.slice(0, 8)}
+            </span>
             <StatusBadge status={task.status} />
+            {task.ticketId && (
+              <Link to="/tickets" className="inline-flex items-center gap-1 text-xs text-indigo-500 hover:text-indigo-700 font-medium">
+                <Ticket size={10} /> Ticket
+              </Link>
+            )}
+            {task.parentTaskId && (
+              <span className="text-xs text-zinc-400 italic">sub-task</span>
+            )}
             {polling && <RefreshCw size={12} className="text-zinc-400 animate-spin" />}
           </div>
           <h2 className="font-semibold text-zinc-900 text-base leading-snug">{task.title}</h2>
-          <p className="text-xs text-zinc-400 mt-0.5 font-mono">{task.repoPath}</p>
+          {task.repoPath && <p className="text-xs text-zinc-400 mt-0.5 font-mono">{task.repoPath}</p>}
           <p className="text-xs text-zinc-400">{timeAgo(task.createdAt)}</p>
         </div>
         <button onClick={onClose} className="shrink-0 text-zinc-400 hover:text-zinc-600 mt-0.5"><X size={16} /></button>
@@ -562,6 +609,28 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
           <div className="px-5 py-4 border-b border-zinc-100">
             <p className="text-xs font-medium text-zinc-400 uppercase tracking-wide mb-2">Instructions</p>
             <p className="text-sm text-zinc-700 whitespace-pre-wrap leading-relaxed">{task.description}</p>
+          </div>
+        )}
+
+        {task.subTasks && task.subTasks.length > 0 && (
+          <div className="px-5 py-4 border-b border-zinc-100">
+            <p className="text-xs font-medium text-zinc-400 uppercase tracking-wide mb-2 flex items-center gap-1.5">
+              <Layers size={11} /> Sub-tasks ({task.subTasks.length})
+            </p>
+            <div className="space-y-1.5">
+              {task.subTasks.map((sub) => (
+                <div key={sub.id} className="flex items-center gap-2 text-sm">
+                  <span className={cn("w-2 h-2 rounded-full shrink-0",
+                    sub.status === "DONE" ? "bg-emerald-500" :
+                    sub.status === "RUNNING" ? "bg-blue-500 animate-pulse" :
+                    sub.status === "FAILED" ? "bg-red-500" : "bg-zinc-300"
+                  )} />
+                  <span className="font-mono text-xs text-zinc-400">{taskLabel(sub)}</span>
+                  <span className="text-xs text-zinc-600 truncate flex-1">{sub.repoPath ? sub.repoPath.split("/").pop() : sub.title}</span>
+                  <StatusBadge status={sub.status} />
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -629,6 +698,10 @@ export default function AgentQueuePage() {
   const selectedTask = tasks.find((t) => t.id === selectedId);
   const panelOpen = panel.type !== "none";
 
+  // Filter out sub-tasks from top-level list when their parent is also shown
+  const parentIds = new Set(tasks.map((t) => t.id));
+  const topLevelTasks = tasks.filter((t) => !t.parentTaskId || !parentIds.has(t.parentTaskId));
+
   const runningCount = tasks.filter((t) => t.status === "RUNNING").length;
   const pendingCount = tasks.filter((t) => t.status === "PENDING").length;
 
@@ -678,7 +751,7 @@ export default function AgentQueuePage() {
               </button>
             </div>
           ) : (
-            tasks.map((t) => (
+            topLevelTasks.map((t) => (
               <TaskCard
                 key={t.id}
                 task={t}

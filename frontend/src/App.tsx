@@ -9,6 +9,7 @@ import TicketsPage from "./pages/TicketsPage";
 import SignalsPage from "./pages/SignalsPage";
 import DeploymentsPage from "./pages/DeploymentsPage";
 import AgentQueuePage from "./pages/AgentQueuePage";
+import ProjectsPage from "./pages/ProjectsPage";
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   return getToken() ? <Layout>{children}</Layout> : <Navigate to="/login" replace />;
@@ -26,6 +27,7 @@ export default function App() {
         <Route path="/signals" element={<RequireAuth><SignalsPage /></RequireAuth>} />
         <Route path="/deployments" element={<RequireAuth><DeploymentsPage /></RequireAuth>} />
         <Route path="/agent-queue" element={<RequireAuth><AgentQueuePage /></RequireAuth>} />
+        <Route path="/projects" element={<RequireAuth><ProjectsPage /></RequireAuth>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

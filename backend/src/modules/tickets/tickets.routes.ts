@@ -10,6 +10,7 @@ import {
   listSignals,
   updateSignalNotes,
   attachSignalToTicket,
+  suggestSignalGrouping,
 } from "./tickets.service";
 import { createTodo, listTodos, markTodoDone } from "./todos.service";
 import { sendTeamsMessage } from "../../lib/teams-notify";
@@ -169,6 +170,18 @@ ticketsRouter.patch("/signals/:id/ticket", async (req: Request, res: Response, n
     if (!ticketId) return res.status(400).json({ error: "ticketId required" });
     const signal = await attachSignalToTicket(req.params.id, ticketId, req.user!.id);
     res.json({ signal });
+  } catch (err) { next(err); }
+});
+
+const SuggestGroupingSchema = z.object({
+  signalIds: z.array(z.string().uuid()).min(1).max(200),
+});
+
+ticketsRouter.post("/signals/suggest-grouping", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { signalIds } = SuggestGroupingSchema.parse(req.body);
+    const groups = await suggestSignalGrouping(signalIds, req.user!.id);
+    res.json({ groups });
   } catch (err) { next(err); }
 });
 

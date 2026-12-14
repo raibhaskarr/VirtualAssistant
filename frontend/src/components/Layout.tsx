@@ -7,6 +7,7 @@ import {
   Bot,
   PenLine,
   Search,
+  FolderGit2,
   ChevronLeft,
   ChevronRight,
   LogOut,
@@ -15,12 +16,13 @@ import { clearToken, getStoredUser } from "../api";
 import { cn } from "../lib/utils";
 
 const NAV = [
-  { label: "Tickets",      href: "/tickets",     Icon: Ticket  },
-  { label: "Signals",      href: "/signals",      Icon: Zap     },
-  { label: "Agent Queue",  href: "/agent-queue",  Icon: Bot     },
-  { label: "Deployments",  href: "/deployments",  Icon: Rocket  },
-  { label: "Capture",      href: "/",             Icon: PenLine },
-  { label: "Search",       href: "/search",       Icon: Search  },
+  { label: "Tickets",      href: "/tickets",     Icon: Ticket     },
+  { label: "Signals",      href: "/signals",      Icon: Zap        },
+  { label: "Agent Queue",  href: "/agent-queue",  Icon: Bot        },
+  { label: "Projects",     href: "/projects",     Icon: FolderGit2 },
+  { label: "Deployments",  href: "/deployments",  Icon: Rocket     },
+  { label: "Capture",      href: "/",             Icon: PenLine    },
+  { label: "Search",       href: "/search",       Icon: Search     },
 ];
 
 export default function Layout({ children }: { children: React.ReactNode }) {

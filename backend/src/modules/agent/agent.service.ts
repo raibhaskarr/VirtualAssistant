@@ -89,25 +89,38 @@ async function ensureRepo(repoPath: string): Promise<string> {
   return localPath;
 }
 
-export type TaskWithRuns = AgentTask & { runs: AgentRun[] };
+export type TaskWithRuns = AgentTask & { runs: AgentRun[]; subTasks?: (AgentTask & { runs: AgentRun[] })[] };
 
-export type AgentRunPhase = "plan" | "implement";
+export type AgentRunPhase = "plan" | "implement" | "review";
 
 export interface CreateAgentTaskInput {
   userId: string;
   title: string;
   description: string;
-  repoPath: string;
+  repoPath?: string;
   agents: AgentName[];
   phase?: AgentRunPhase;
   sourceEntryId?: string;
   ticketId?: string;
+  projectId?: string;
+  parentTaskId?: string;
 }
 
 // Read-only tools for plan phase — Claude can inspect the codebase but not modify it.
 const PLAN_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "LS", "Task"];
 // Full tool access for implement phase.
 const IMPLEMENT_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "LS", "Task", "Edit", "Write", "MultiEdit", "Bash"];
+// Read-only tools for review phase — same as plan.
+const REVIEW_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "LS", "Task"];
+
+async function nextTaskNumber(userId: string): Promise<number> {
+  const last = await prisma.agentTask.findFirst({
+    where: { userId },
+    orderBy: { number: "desc" },
+    select: { number: true },
+  });
+  return (last?.number ?? 0) + 1;
+}
 
 export async function createAgentTask(input: CreateAgentTaskInput): Promise<TaskWithRuns> {
   const validAgents = [...new Set(input.agents.filter((a) => SUPPORTED_AGENTS.includes(a)))];
@@ -118,16 +131,84 @@ export async function createAgentTask(input: CreateAgentTaskInput): Promise<Task
     );
   }
 
+  // If projectId provided but no repoPath, fan out to all project repos as sub-tasks
+  if (input.projectId && !input.repoPath) {
+    const project = await prisma.project.findFirst({
+      where: { id: input.projectId, userId: input.userId },
+      include: { repos: { orderBy: { createdAt: "asc" } } },
+    });
+    if (!project) throw Object.assign(new Error("Project not found"), { statusCode: 404 });
+    if (project.repos.length === 0) {
+      throw Object.assign(new Error("Project has no repos — add repos before creating a task"), { statusCode: 400 });
+    }
+
+    const phase = input.phase ?? "plan";
+
+    // Create parent tracking task (no runs of its own)
+    const parentNumber = await nextTaskNumber(input.userId);
+    const parentTask = await prisma.agentTask.create({
+      data: {
+        userId: input.userId,
+        number: parentNumber,
+        title: input.title,
+        description: input.description,
+        repoPath: "",
+        sourceEntryId: input.sourceEntryId ?? null,
+        ticketId: input.ticketId ?? null,
+        projectId: input.projectId,
+        status: "RUNNING",
+        runs: { create: [] },
+      },
+      include: { runs: true },
+    });
+
+    logger.info({ parentTaskId: parentTask.id, repoCount: project.repos.length }, "creating sub-tasks per project repo");
+
+    // Create a child task per repo and dispatch each
+    let childNumber = parentNumber + 1;
+    for (const repo of project.repos) {
+      const childTask = await prisma.agentTask.create({
+        data: {
+          userId: input.userId,
+          number: childNumber++,
+          title: `${input.title} [${repo.name}]`,
+          description: input.description,
+          repoPath: repo.path,
+          sourceEntryId: input.sourceEntryId ?? null,
+          ticketId: input.ticketId ?? null,
+          projectId: input.projectId,
+          parentTaskId: parentTask.id,
+          status: "PENDING",
+          runs: { create: validAgents.map((agent) => ({ agent, phase, status: "PENDING" })) },
+        },
+        include: { runs: true },
+      });
+      dispatchTask(childTask).catch((err) => {
+        logger.error({ err, taskId: childTask.id }, "child agent task dispatch crashed");
+      });
+    }
+
+    return parentTask;
+  }
+
+  if (!input.repoPath) {
+    throw Object.assign(new Error("repoPath is required when projectId is not provided"), { statusCode: 400 });
+  }
+
   const phase = input.phase ?? "plan";
+  const number = await nextTaskNumber(input.userId);
 
   const task = await prisma.agentTask.create({
     data: {
       userId: input.userId,
+      number,
       title: input.title,
       description: input.description,
       repoPath: input.repoPath,
       sourceEntryId: input.sourceEntryId ?? null,
       ticketId: input.ticketId ?? null,
+      projectId: input.projectId ?? null,
+      parentTaskId: input.parentTaskId ?? null,
       status: "PENDING",
       runs: { create: validAgents.map((agent) => ({ agent, phase, status: "PENDING" })) },
     },
@@ -153,7 +234,7 @@ async function dispatchTask(task: TaskWithRuns): Promise<void> {
   const finalRuns = await prisma.agentRun.findMany({ where: { taskId: task.id } });
   const allFailed = finalRuns.every((r) => r.status === "FAILED");
 
-  await prisma.agentTask.update({
+  const updatedTask = await prisma.agentTask.update({
     where: { id: task.id },
     data: { status: allFailed ? "FAILED" : "DONE" },
   });
@@ -162,6 +243,20 @@ async function dispatchTask(task: TaskWithRuns): Promise<void> {
     { taskId: task.id, succeeded: finalRuns.filter((r) => r.status === "SUCCEEDED").length, total: finalRuns.length },
     "agent task complete"
   );
+
+  // Parent task status rollup: update parent when all siblings are terminal
+  if (updatedTask.parentTaskId) {
+    const siblings = await prisma.agentTask.findMany({ where: { parentTaskId: updatedTask.parentTaskId } });
+    const allSiblingsDone = siblings.every((s) => s.status === "DONE" || s.status === "FAILED");
+    if (allSiblingsDone) {
+      const anyFailed = siblings.some((s) => s.status === "FAILED");
+      await prisma.agentTask.update({
+        where: { id: updatedTask.parentTaskId },
+        data: { status: anyFailed ? "FAILED" : "DONE" },
+      });
+      logger.info({ parentTaskId: updatedTask.parentTaskId, anyFailed }, "parent task status rolled up");
+    }
+  }
 }
 
 async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
@@ -201,11 +296,28 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
     const flushInterval = setInterval(flushLive, 3000);
 
     const phase = (run.phase as AgentRunPhase) ?? "implement";
+
+    let taskPrompt = task.description;
+    if (phase === "review") {
+      taskPrompt =
+        `You are performing a code review. Review the changes in this repository and provide:\n` +
+        `1. Summary of what changed\n` +
+        `2. Issues found (bugs, security, performance)\n` +
+        `3. Suggestions for improvement\n` +
+        `4. Overall assessment (approve / request changes)\n\n` +
+        `Task: ${task.description}`;
+    }
+
+    const allowedTools =
+      phase === "plan" ? PLAN_ALLOWED_TOOLS
+      : phase === "review" ? REVIEW_ALLOWED_TOOLS
+      : IMPLEMENT_ALLOWED_TOOLS;
+
     const result = await cli.run({
-      task: task.description,
+      task: taskPrompt,
       worktreePath,
       timeoutMs: 10 * 60 * 1000,
-      allowedTools: phase === "plan" ? PLAN_ALLOWED_TOOLS : IMPLEMENT_ALLOWED_TOOLS,
+      allowedTools,
       onStdout: (chunk) => { liveStdout += chunk; dirty = true; },
       onStderr: (chunk) => { liveStderr += chunk; dirty = true; },
     });
@@ -400,7 +512,13 @@ export async function approveAgentTask(taskId: string, userId: string, userFeedb
 export async function listAgentTasks(userId: string): Promise<TaskWithRuns[]> {
   return prisma.agentTask.findMany({
     where: { userId },
-    include: { runs: { orderBy: { createdAt: "asc" } } },
+    include: {
+      runs: { orderBy: { createdAt: "asc" } },
+      subTasks: {
+        include: { runs: { orderBy: { createdAt: "asc" } } },
+        orderBy: { createdAt: "asc" },
+      },
+    },
     orderBy: { createdAt: "desc" },
     take: 50,
   });
@@ -409,7 +527,13 @@ export async function listAgentTasks(userId: string): Promise<TaskWithRuns[]> {
 export async function listAgentTasksForTicket(ticketId: string, userId: string): Promise<TaskWithRuns[]> {
   return prisma.agentTask.findMany({
     where: { ticketId, userId },
-    include: { runs: { orderBy: { createdAt: "asc" } } },
+    include: {
+      runs: { orderBy: { createdAt: "asc" } },
+      subTasks: {
+        include: { runs: { orderBy: { createdAt: "asc" } } },
+        orderBy: { createdAt: "asc" },
+      },
+    },
     orderBy: { createdAt: "desc" },
   });
 }
@@ -417,7 +541,13 @@ export async function listAgentTasksForTicket(ticketId: string, userId: string):
 export async function getAgentTask(id: string, userId: string): Promise<TaskWithRuns | null> {
   return prisma.agentTask.findFirst({
     where: { id, userId },
-    include: { runs: { orderBy: { createdAt: "asc" } } },
+    include: {
+      runs: { orderBy: { createdAt: "asc" } },
+      subTasks: {
+        include: { runs: { orderBy: { createdAt: "asc" } } },
+        orderBy: { createdAt: "asc" },
+      },
+    },
   });
 }
 

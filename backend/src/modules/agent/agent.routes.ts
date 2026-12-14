@@ -15,11 +15,13 @@ const AgentNameSchema = z.enum(["claude-code", "codex", "gemini-cli"]);
 const CreateTaskSchema = z.object({
   title: z.string().min(1).max(500),
   description: z.string().min(1).max(10_000),
-  repoPath: z.string().min(1),
+  repoPath: z.string().min(1).optional(),
   agents: z.array(AgentNameSchema).min(1).max(3),
-  phase: z.enum(["plan", "implement"]).optional(),
+  phase: z.enum(["plan", "implement", "review"]).optional(),
   sourceEntryId: z.string().uuid().optional(),
   ticketId: z.string().uuid().optional(),
+  projectId: z.string().uuid().optional(),
+  parentTaskId: z.string().uuid().optional(),
 });
 
 agentRouter.get("/agent/supported", (_req: Request, res: Response) => {
