@@ -174,6 +174,11 @@ fetch_anthropic_token
 # --- 4. Restart the user-systemd service. ---
 log "restarting virtualassistant.service"
 
+# systemctl --user requires a D-Bus session; non-interactive shells (GitHub Actions runner) don't
+# have one automatically. Set the well-known paths so systemd can find the user bus.
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+
 # Kill any manually-started (nohup) server holding port 3030 so systemd can bind.
 if fuser 3030/tcp >/dev/null 2>&1; then
   log "killing process on port 3030 (manual nohup server)"
