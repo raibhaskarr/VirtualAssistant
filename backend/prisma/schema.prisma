@@ -81,7 +81,10 @@ model AgentTask {
   ticketId      String?         @db.Uuid
   ticket        Ticket?         @relation(fields: [ticketId], references: [id], onDelete: SetNull)
   agentName     String          @default("claude-code")
-  worktreePath  String?
+  worktreePath      String?
+  githubIssueNumber Int?
+  githubIssueUrl    String?
+  githubRepo        String?
   status        AgentTaskStatus @default(PENDING)
   parentTaskId  String?         @db.Uuid
   parentTask    AgentTask?      @relation("SubTasks", fields: [parentTaskId], references: [id], onDelete: SetNull)

@@ -206,11 +206,30 @@ export interface AgentTask {
   projectId: string | null;
   sourceEntryId: string | null;
   ticketId: string | null;
+  githubIssueNumber: number | null;
+  githubIssueUrl: string | null;
+  githubRepo: string | null;
   status: AgentTaskStatus;
   createdAt: string;
   updatedAt: string;
   runs: AgentRun[];
   subTasks?: AgentTask[];
+}
+
+export interface GitHubIssue {
+  number: number;
+  title: string;
+  body: string | null;
+  state: "open" | "closed";
+  htmlUrl: string;
+  repo: string;
+  repoName: string;
+  labels: { name: string; color: string }[];
+  assignees: { login: string; avatarUrl: string }[];
+  user: { login: string; avatarUrl: string };
+  createdAt: string;
+  updatedAt: string;
+  commentsCount: number;
 }
 
 export const api = {
@@ -239,7 +258,7 @@ export const api = {
 
   listRecent: (limit = 20) => request<{ entries: Entry[] }>(`/entries?limit=${limit}`),
 
-  createAgentTask: (data: { title: string; description: string; repoPath?: string; agents: AgentName[]; phase?: "plan" | "implement" | "review"; sourceEntryId?: string; ticketId?: string; projectId?: string }) =>
+  createAgentTask: (data: { title: string; description: string; repoPath?: string; agents: AgentName[]; phase?: "plan" | "implement" | "review"; sourceEntryId?: string; ticketId?: string; projectId?: string; githubIssueNumber?: number; githubIssueUrl?: string; githubRepo?: string }) =>
     request<{ task: AgentTask }>("/agent/tasks", { method: "POST", body: JSON.stringify(data) }),
 
   approveAgentTask: (taskId: string, comment?: string) =>
@@ -343,6 +362,17 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ ticketId }),
     }),
+
+  // GitHub issues
+  listGitHubIssues: (params?: { repo?: string; limit?: number }) => {
+    const p = new URLSearchParams();
+    if (params?.repo) p.set("repo", params.repo);
+    if (params?.limit) p.set("limit", String(params.limit));
+    const qs = p.toString();
+    return request<{ issues: GitHubIssue[] }>(`/github/issues${qs ? `?${qs}` : ""}`);
+  },
+  listAgentTasksByGitHubIssue: (issueUrl: string) =>
+    request<{ tasks: AgentTask[] }>(`/agent/tasks/by-github-issue?issueUrl=${encodeURIComponent(issueUrl)}`),
 
   // Projects
   listProjects: () => request<{ projects: Project[] }>("/projects"),

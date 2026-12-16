@@ -106,6 +106,9 @@ export interface CreateAgentTaskInput {
   ticketId?: string;
   projectId?: string;
   parentTaskId?: string;
+  githubIssueNumber?: number;
+  githubIssueUrl?: string;
+  githubRepo?: string;
 }
 
 // Read-only tools for plan phase — Claude can inspect the codebase but not modify it.
@@ -158,9 +161,12 @@ export async function createAgentTask(input: CreateAgentTaskInput): Promise<Task
         sourceEntryId: input.sourceEntryId ?? null,
         ticketId: input.ticketId ?? null,
         projectId: input.projectId,
+        githubIssueNumber: input.githubIssueNumber ?? null,
+        githubIssueUrl: input.githubIssueUrl ?? null,
+        githubRepo: input.githubRepo ?? null,
         status: "RUNNING",
         runs: { create: [] },
-      },
+      } as never,
       include: { runs: true },
     });
 
@@ -211,9 +217,12 @@ export async function createAgentTask(input: CreateAgentTaskInput): Promise<Task
       ticketId: input.ticketId ?? null,
       projectId: input.projectId ?? null,
       parentTaskId: input.parentTaskId ?? null,
+      githubIssueNumber: input.githubIssueNumber ?? null,
+      githubIssueUrl: input.githubIssueUrl ?? null,
+      githubRepo: input.githubRepo ?? null,
       status: "PENDING",
       runs: { create: validAgents.map((agent) => ({ agent, phase, status: "PENDING" })) },
-    },
+    } as never,
     include: { runs: true },
   });
 
@@ -779,10 +788,16 @@ export async function createPrForTask(
     }
   }
 
+  // Append issue close reference so GitHub auto-links the PR to the issue.
+  const issueRef = (task as unknown as { githubIssueNumber?: number | null; githubRepo?: string | null }).githubIssueNumber
+    ? `\n\nCloses #${(task as unknown as { githubIssueNumber: number }).githubIssueNumber}`
+    : "";
+  const prBody = (options.body ?? "") + issueRef;
+
   const prRes = await fetch(`https://api.github.com/repos/${ownerRepo}/pulls`, {
     method: "POST",
     headers: ghHeaders,
-    body: JSON.stringify({ title: options.title, body: options.body ?? "", head: branchName, base: options.baseBranch }),
+    body: JSON.stringify({ title: options.title, body: prBody, head: branchName, base: options.baseBranch }),
   });
   if (!prRes.ok) {
     const e = await prRes.json().catch(() => ({})) as { message?: string; errors?: { message?: string }[] };

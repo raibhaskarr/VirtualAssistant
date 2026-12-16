@@ -101,6 +101,88 @@ projectRouter.delete("/projects/:id/repos/:repoId", async (req: Request, res: Re
   }
 });
 
+// Fetch open GitHub issues from repos the token has access to.
+// Optional query params: ?repo=owner/repo (filter to one repo), ?limit=50
+projectRouter.get("/github/issues", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const token = process.env["GITHUB_TOKEN"];
+    if (!token) return res.json({ issues: [] });
+
+    const ghHeaders = {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
+
+    const filterRepo = typeof req.query["repo"] === "string" ? req.query["repo"] : null;
+    const limit = Math.min(parseInt(String(req.query["limit"] ?? "100"), 10) || 100, 200);
+
+    // If a specific repo is requested, fetch directly; otherwise fetch from all user repos.
+    let repoSlugs: string[] = [];
+    if (filterRepo) {
+      repoSlugs = [filterRepo];
+    } else {
+      const reposRes = await fetch(
+        "https://api.github.com/user/repos?per_page=100&sort=updated&type=all",
+        { headers: ghHeaders },
+      );
+      if (!reposRes.ok) return res.json({ issues: [] });
+      const reposData = (await reposRes.json()) as Array<{ full_name: string; archived: boolean }>;
+      repoSlugs = reposData.filter((r) => !r.archived).map((r) => r.full_name);
+    }
+
+    // Fetch open issues from each repo (skip PRs which also appear as issues).
+    const allIssues: unknown[] = [];
+    await Promise.all(
+      repoSlugs.map(async (slug) => {
+        try {
+          const r = await fetch(
+            `https://api.github.com/repos/${slug}/issues?state=open&per_page=${limit}&sort=updated`,
+            { headers: ghHeaders },
+          );
+          if (!r.ok) return;
+          const data = (await r.json()) as Array<Record<string, unknown>>;
+          for (const issue of data) {
+            if (issue["pull_request"]) continue; // skip PRs
+            allIssues.push({
+              number: issue["number"],
+              title: issue["title"],
+              body: issue["body"] ?? null,
+              state: issue["state"],
+              htmlUrl: issue["html_url"],
+              repo: slug,
+              repoName: slug.split("/")[1] ?? slug,
+              labels: ((issue["labels"] as Array<Record<string, unknown>>) ?? []).map((l) => ({
+                name: l["name"],
+                color: l["color"],
+              })),
+              assignees: ((issue["assignees"] as Array<Record<string, unknown>>) ?? []).map((a) => ({
+                login: a["login"],
+                avatarUrl: a["avatar_url"],
+              })),
+              user: { login: (issue["user"] as Record<string, unknown>)?.["login"], avatarUrl: (issue["user"] as Record<string, unknown>)?.["avatar_url"] },
+              createdAt: issue["created_at"],
+              updatedAt: issue["updated_at"],
+              commentsCount: issue["comments"] ?? 0,
+            });
+          }
+        } catch { /* skip failed repo */ }
+      })
+    );
+
+    // Sort by updatedAt descending
+    allIssues.sort((a, b) => {
+      const ta = new Date((a as Record<string, string>)["updatedAt"]).getTime();
+      const tb = new Date((b as Record<string, string>)["updatedAt"]).getTime();
+      return tb - ta;
+    });
+
+    res.json({ issues: allIssues.slice(0, limit) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 projectRouter.get("/github/repos", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const token = process.env["GITHUB_TOKEN"];

@@ -22,6 +22,9 @@ const CreateTaskSchema = z.object({
   ticketId: z.string().uuid().optional(),
   projectId: z.string().uuid().optional(),
   parentTaskId: z.string().uuid().optional(),
+  githubIssueNumber: z.number().int().positive().optional(),
+  githubIssueUrl: z.string().url().optional(),
+  githubRepo: z.string().optional(),
 });
 
 agentRouter.get("/agent/supported", (_req: Request, res: Response) => {
@@ -163,6 +166,23 @@ agentRouter.post("/agent/tasks/:id/pr", async (req: Request, res: Response, next
 agentRouter.get("/agent/tasks/by-ticket/:ticketId", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const tasks = await listAgentTasksForTicket(req.params.ticketId, req.user!.id);
+    res.json({ tasks });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// List agent tasks linked to a GitHub issue URL
+agentRouter.get("/agent/tasks/by-github-issue", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const issueUrl = typeof req.query["issueUrl"] === "string" ? req.query["issueUrl"] : null;
+    if (!issueUrl) return res.status(400).json({ error: "issueUrl query param required" });
+    const { prisma } = await import("../../config/prisma");
+    const tasks = await prisma.agentTask.findMany({
+      where: { userId: req.user!.id, githubIssueUrl: issueUrl } as never,
+      include: { runs: { orderBy: { createdAt: "asc" } }, subTasks: { include: { runs: { orderBy: { createdAt: "asc" } } } } },
+      orderBy: { createdAt: "desc" },
+    });
     res.json({ tasks });
   } catch (err) {
     next(err);
