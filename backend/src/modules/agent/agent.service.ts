@@ -11,7 +11,6 @@ import {
   createCodexCli,
   createGeminiCli,
   createWorktree,
-  removeWorktree,
   pickUniqueWorktreePath,
   spawnCli,
   getChangedFiles,
@@ -275,33 +274,45 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
   const branchName = `va-${task.id.slice(0, 8)}-${run.agent}`;
   await prisma.agentRun.update({ where: { id: run.id }, data: { status: "RUNNING", branchName } });
 
-  const worktreePath = pickUniqueWorktreePath(WORKTREE_BASE, `${task.id.slice(0, 8)}-${run.agent}`);
-
-  logger.info({ runId: run.id, agent: run.agent, worktreePath }, "agent run starting");
+  logger.info({ runId: run.id, agent: run.agent }, "agent run starting");
 
   let runSucceeded = false;
-  let worktreeCreated = false;
+  let worktreeReady = false;
+  let worktreePath = "";
 
   try {
     const localRepoPath = await ensureRepo(task.repoPath);
-    // If the branch is currently checked out in an existing worktree, remove that worktree first.
-    // `git branch -D` refuses to delete a branch that's checked out in any worktree,
-    // and `git worktree add` refuses to reuse a branch name, so we must clear both.
+
+    // Reuse existing worktree for this branch if it's still on disk.
+    // This keeps all partial work intact across retries and conversation turns.
     const { stdout: wtList } = await execAsync(`git -C "${localRepoPath}" worktree list --porcelain`).catch(() => ({ stdout: "" }));
-    const staleWorktreePath = wtList
-      .split("\n\n")
-      .find((block) => block.includes(`branch refs/heads/${branchName}`))
+    const existingBlock = wtList.split("\n\n").find((block) => block.includes(`branch refs/heads/${branchName}`));
+    const registeredPath = existingBlock
       ?.split("\n")
       .find((line) => line.startsWith("worktree "))
       ?.replace("worktree ", "")
       .trim();
-    if (staleWorktreePath) {
-      await execAsync(`git -C "${localRepoPath}" worktree remove --force "${staleWorktreePath}"`).catch(() => {});
-      logger.info({ branchName, staleWorktreePath }, "removed stale worktree before branch delete");
+
+    if (registeredPath && fs.existsSync(registeredPath)) {
+      // Worktree dir still exists — reuse it.
+      worktreePath = registeredPath;
+      logger.info({ runId: run.id, branchName, worktreePath }, "reusing existing worktree");
+    } else {
+      worktreePath = pickUniqueWorktreePath(WORKTREE_BASE, `${task.id.slice(0, 8)}-${run.agent}`);
+      if (registeredPath) {
+        // Dir is gone but git still has the registration — prune first.
+        await execAsync(`git -C "${localRepoPath}" worktree prune`).catch(() => {});
+      }
+      const { stdout: branchOut } = await execAsync(`git -C "${localRepoPath}" branch --list "${branchName}"`).catch(() => ({ stdout: "" }));
+      if (branchOut.trim()) {
+        // Branch exists but no live worktree → add worktree without -b (checkout existing branch).
+        await execAsync(`git -C "${localRepoPath}" worktree add "${worktreePath}" "${branchName}"`);
+      } else {
+        // Fresh task — create branch and worktree together.
+        await createWorktree({ repoPath: localRepoPath, worktreePath, branch: branchName });
+      }
     }
-    await execAsync(`git -C "${localRepoPath}" branch -D "${branchName}"`).catch(() => {});
-    await createWorktree({ repoPath: localRepoPath, worktreePath, branch: branchName });
-    worktreeCreated = true;
+    worktreeReady = true;
 
     // Accumulate stdout/stderr and flush to DB every 3s so the UI can show live progress.
     let liveStdout = "";
@@ -387,7 +398,7 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       .update({ where: { id: run.id }, data: { status: "FAILED", error: message, completedAt: new Date() } })
       .catch(() => undefined);
   } finally {
-    if (worktreeCreated) {
+    if (worktreeReady && worktreePath) {
       const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
         : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
 
@@ -400,19 +411,18 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
           .then(() => { logger.info({ runId: run.id, branchName }, "auto-committed agent changes"); return true; })
           .catch((err) => { logger.warn({ err, runId: run.id, worktreePath }, "auto-commit failed"); return false; });
         if (!commitResult) {
-          logger.warn({ runId: run.id, worktreePath }, "uncommitted changes remain in worktree — not removing worktree so files are preserved");
+          logger.warn({ runId: run.id, worktreePath }, "uncommitted changes remain in worktree — files preserved");
         }
       }
 
-      // 2. Push branch and auto-create PR on successful implement runs.
-      if (runSucceeded && (run.phase as AgentRunPhase) === "implement") {
-        await autoPushAndCreatePr({ task, run, worktreePath, branchName, localRepoPath }).catch((err) => {
-          logger.warn({ err, branchName }, "auto push+PR failed — branch kept locally, worktree preserved");
+      // 2. Push branch on success so code is safe on GitHub. PR creation is manual via the UI.
+      if (runSucceeded) {
+        await autoPush({ task, run, worktreePath, branchName, localRepoPath }).catch((err) => {
+          logger.warn({ err, branchName }, "auto push failed — branch kept locally, worktree preserved");
         });
       }
 
-      // 3. Do NOT remove the worktree — files are kept so code is never lost even if push/commit fails.
-      //    Worktrees accumulate in WORKTREE_BASE and can be cleaned up manually or after PR is merged.
+      // 3. Worktree is kept until the user creates a PR and decides to clean up.
     }
   }
 }
@@ -428,11 +438,11 @@ async function executeResumeRun(
 ): Promise<void> {
   await prisma.agentRun.update({ where: { id: newRun.id }, data: { status: "RUNNING", branchName } });
 
-  const worktreePath = pickUniqueWorktreePath(WORKTREE_BASE, `${task.id.slice(0, 8)}-${newRun.agent}-resume`);
-  logger.info({ runId: newRun.id, sessionId, branchName, worktreePath }, "agent resume run starting");
+  logger.info({ runId: newRun.id, sessionId, branchName }, "agent resume run starting");
 
   let runSucceeded = false;
-  let worktreeCreated = false;
+  let worktreeReady = false;
+  let worktreePath = "";
 
   let liveStdout = "";
   let liveStderr = "";
@@ -451,9 +461,28 @@ async function executeResumeRun(
 
   try {
     const localRepoPath = await ensureRepo(task.repoPath);
-    // The branch already has partial work from the previous run. Create a new worktree for it.
-    await createWorktree({ repoPath: localRepoPath, worktreePath, branch: branchName });
-    worktreeCreated = true;
+
+    // Reuse existing worktree for the branch if still on disk.
+    const { stdout: wtList } = await execAsync(`git -C "${localRepoPath}" worktree list --porcelain`).catch(() => ({ stdout: "" }));
+    const existingBlock = wtList.split("\n\n").find((block) => block.includes(`branch refs/heads/${branchName}`));
+    const registeredPath = existingBlock
+      ?.split("\n")
+      .find((line) => line.startsWith("worktree "))
+      ?.replace("worktree ", "")
+      .trim();
+
+    if (registeredPath && fs.existsSync(registeredPath)) {
+      worktreePath = registeredPath;
+      logger.info({ runId: newRun.id, branchName, worktreePath }, "reusing existing worktree for resume");
+    } else {
+      worktreePath = pickUniqueWorktreePath(WORKTREE_BASE, `${task.id.slice(0, 8)}-${newRun.agent}-resume`);
+      if (registeredPath) {
+        await execAsync(`git -C "${localRepoPath}" worktree prune`).catch(() => {});
+      }
+      // Branch exists from prior run — add worktree without -b.
+      await execAsync(`git -C "${localRepoPath}" worktree add "${worktreePath}" "${branchName}"`);
+    }
+    worktreeReady = true;
 
     const claudeBinary = process.env["CLAUDE_BINARY"] ?? "claude";
     const spawnEnv = mergeEnv(claudeEnv ?? {});
@@ -521,11 +550,11 @@ async function executeResumeRun(
       .update({ where: { id: newRun.id }, data: { status: "FAILED", error: message, completedAt: new Date() } })
       .catch(() => undefined);
   } finally {
-    if (worktreeCreated) {
+    if (worktreeReady && worktreePath) {
       const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
         : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
 
-      // 1. Auto-commit uncommitted changes. Set identity in case the repo has no user config.
+      // 1. Auto-commit uncommitted changes.
       const { stdout: porcelainResume } = await execAsync(`git -C "${worktreePath}" status --porcelain`).catch(() => ({ stdout: "" }));
       if (porcelainResume.trim()) {
         const label = runSucceeded ? "agent changes" : `WIP: partial changes (resume run ${newRun.id.slice(0, 8)})`;
@@ -535,15 +564,14 @@ async function executeResumeRun(
           .catch((err) => logger.warn({ err, runId: newRun.id, worktreePath }, "auto-commit failed on resume"));
       }
 
-      // 2. Push + auto-create PR on successful implement resume.
-      if (runSucceeded && (newRun.phase as AgentRunPhase) === "implement") {
-        await autoPushAndCreatePr({ task, run: newRun, worktreePath, branchName, localRepoPath }).catch((err) => {
-          logger.warn({ err, branchName }, "auto push+PR failed on resume — branch kept locally");
+      // 2. Push branch on success. PR creation is manual via the UI.
+      if (runSucceeded) {
+        await autoPush({ task, run: newRun, worktreePath, branchName, localRepoPath }).catch((err) => {
+          logger.warn({ err, branchName }, "auto push failed on resume — branch kept locally");
         });
       }
 
-      // 3. Do NOT remove the worktree — files are kept so code is never lost.
-      //    Clean up manually or after the PR is merged.
+      // 3. Worktree is kept until the user creates a PR and decides to clean up.
     }
   }
 }
@@ -645,7 +673,7 @@ function extractResultText(stdout: string): string | null {
   return null;
 }
 
-async function autoPushAndCreatePr(opts: {
+async function autoPush(opts: {
   task: AgentTask;
   run: AgentRun;
   worktreePath: string;
@@ -654,85 +682,28 @@ async function autoPushAndCreatePr(opts: {
 }): Promise<void> {
   const { task, run, worktreePath, branchName, localRepoPath } = opts;
   const ghToken = process.env["GITHUB_TOKEN"];
-  if (!ghToken) { logger.warn("GITHUB_TOKEN not set — skipping auto push+PR"); return; }
+  if (!ghToken) { logger.warn("GITHUB_TOKEN not set — skipping auto push"); return; }
 
   const { stdout: remoteOut } = await execAsync(`git -C "${worktreePath}" remote get-url origin`).catch(() => ({ stdout: "" }));
   const rawRemote = remoteOut.trim()
     .replace(/^git@github\.com:/, "https://github.com/")
     .replace(/\.git$/, "");
-  if (!rawRemote.includes("github.com")) { logger.warn({ branchName }, "remote is not GitHub — skipping auto PR"); return; }
+  if (!rawRemote.includes("github.com")) { logger.warn({ branchName }, "remote is not GitHub — skipping auto push"); return; }
 
-  const ownerRepo = extractOwnerRepo(task.repoPath, rawRemote);
-  if (!ownerRepo) return;
-
-  // Skip if the branch HEAD is identical to local develop — agent made no commits.
+  // Skip if the branch HEAD is identical to local base — agent made no commits.
   const baseSha = await execAsync(`git -C "${localRepoPath}" rev-parse develop 2>/dev/null || git -C "${localRepoPath}" rev-parse main 2>/dev/null`).then(r => r.stdout.trim()).catch(() => "");
   const headSha = await execAsync(`git -C "${worktreePath}" rev-parse HEAD`).then(r => r.stdout.trim()).catch(() => "");
   if (!baseSha || baseSha === headSha) {
-    logger.info({ runId: run.id, branchName }, "agent branch has no commits ahead of base — skipping push+PR");
+    logger.info({ runId: run.id, branchName }, "agent branch has no commits ahead of base — skipping push");
     return;
   }
 
-  // Push using token-authenticated HTTPS URL — always push first so code is safe on GitHub
-  // even if PR creation fails afterwards.
+  // Push branch so code is safe on GitHub. Use --force to handle rebases / retries on the same branch.
   const pushUrl = rawRemote.replace("https://github.com/", `https://${ghToken}@github.com/`) + ".git";
-  await execAsync(`git -C "${worktreePath}" push "${pushUrl}" "${branchName}" --force-with-lease`);
-  logger.info({ runId: run.id, branchName }, "implement branch pushed to remote");
+  await execAsync(`git -C "${worktreePath}" push "${pushUrl}" "${branchName}" --force`);
+  logger.info({ runId: run.id, branchName }, "agent branch pushed to remote — PR can be created manually from the UI");
 
-  // PR creation is best-effort — push already secured the code, so errors here just warn.
-  try {
-    // Detect default base branch (develop → main → master).
-    let baseBranch = "develop";
-    const { stdout: branches } = await execAsync(`git -C "${localRepoPath}" branch -r`).catch(() => ({ stdout: "" }));
-    if (!branches.includes("origin/develop") && branches.includes("origin/main")) baseBranch = "main";
-    else if (!branches.includes("origin/develop") && branches.includes("origin/master")) baseBranch = "master";
-
-    // Extract result summary from NDJSON stdout for PR body.
-    const run_full = await prisma.agentRun.findUnique({ where: { id: run.id } }).catch(() => null);
-    const resultText = run_full ? extractResultText(run_full.stdout) : null;
-    const prBody = resultText ?? `Implemented by ${run.agent} agent.`;
-
-    const ghHeaders = {
-      "Authorization": `Bearer ${ghToken}`,
-      "Content-Type": "application/json",
-      "Accept": "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    };
-
-    const prRes = await fetch(`https://api.github.com/repos/${ownerRepo}/pulls`, {
-      method: "POST",
-      headers: ghHeaders,
-      body: JSON.stringify({ title: task.title, body: prBody, head: branchName, base: baseBranch }),
-    });
-
-    if (!prRes.ok) {
-      const e = await prRes.json().catch(() => ({})) as { message?: string; errors?: { message?: string }[] };
-      if (prRes.status === 422 && e.errors?.some((x) => x.message?.includes("already exists"))) {
-        logger.info({ branchName }, "PR already exists — skipping creation");
-        return;
-      }
-      logger.warn({ branchName, status: prRes.status, msg: e.message }, "PR creation failed — branch was pushed, code is safe on GitHub");
-      return;
-    }
-
-    const pr = await prRes.json() as { html_url: string; number: number };
-    logger.info({ runId: run.id, prUrl: pr.html_url }, "auto-created PR");
-
-    if (task.ticketId) {
-      await prisma.ticket.update({
-        where: { id: task.ticketId },
-        data: { linkedPrUrl: pr.html_url, linkedBranch: branchName },
-      }).catch((err) => logger.warn({ err }, "failed to link PR to ticket"));
-    }
-
-    // Store PR URL on the run so the UI can link to it.
-    await prisma.agentRun.update({
-      where: { id: run.id },
-      data: { prUrl: pr.html_url } as never,
-    }).catch(() => {});
-  } catch (prErr) {
-    logger.warn({ err: prErr, branchName }, "PR creation threw — branch was pushed, code is safe on GitHub");
-  }
+  void task; void localRepoPath; // kept for future use
 }
 
 function extractOwnerRepo(repoPath: string, remoteUrl: string | null): string | null {
