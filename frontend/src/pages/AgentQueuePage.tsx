@@ -44,38 +44,145 @@ function AgentBadge({ agent }: { agent: AgentName }) {
   );
 }
 
-// ── Run card ──────────────────────────────────────────────────────────────────
+// ── NDJSON step parsing ───────────────────────────────────────────────────────
 
-/** Parse Claude Code's --output-format stream-json stdout (NDJSON).
- *  Returns the final proposal from the `result` event and a live-friendly
- *  text from assistant message blocks accumulated so far. */
-function parseClaudeOutput(stdout: string): { result: string | null; liveText: string; raw: string } {
-  if (!stdout.trim()) return { result: null, liveText: "", raw: stdout };
+type Step =
+  | { kind: "text"; text: string }
+  | { kind: "tool_call"; toolName: string; primary: string; secondary?: string; toolUseId: string }
+  | { kind: "tool_result"; output: string; toolUseId: string }
+  | { kind: "result"; text: string };
+
+function toolPrimary(name: string, input: Record<string, unknown>): string {
+  switch (name) {
+    case "Bash":      return String(input["command"] ?? "");
+    case "Read":      return String(input["file_path"] ?? input["path"] ?? "");
+    case "Write":     return String(input["file_path"] ?? input["path"] ?? "");
+    case "Edit":      return String(input["file_path"] ?? input["path"] ?? "");
+    case "Glob":      return String(input["pattern"] ?? "");
+    case "Grep":      return String(input["pattern"] ?? "");
+    case "WebFetch":  return String(input["url"] ?? "").slice(0, 120);
+    case "WebSearch": return String(input["query"] ?? "");
+    case "Task":      return String(input["description"] ?? input["prompt"] ?? "");
+    default:          return Object.entries(input).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(" ").slice(0, 120);
+  }
+}
+
+function toolSecondary(name: string, input: Record<string, unknown>): string | undefined {
+  if (name === "Bash" && input["description"]) return String(input["description"]);
+  if (name === "Grep" && input["glob"]) return `in ${input["glob"]}`;
+  return undefined;
+}
+
+function parseClaudeOutput(stdout: string): { result: string | null; steps: Step[]; raw: string } {
+  if (!stdout.trim()) return { result: null, steps: [], raw: stdout };
+
+  type ContentBlock = {
+    type: string; text?: string; thinking?: string; name?: string; id?: string;
+    input?: Record<string, unknown>; tool_use_id?: string;
+    content?: string | Array<{ type: string; text?: string }>;
+  };
 
   const lines = stdout.split("\n").filter((l) => l.trim());
   let result: string | null = null;
-  const textParts: string[] = [];
+  const steps: Step[] = [];
 
   for (const line of lines) {
     try {
-      const ev = JSON.parse(line) as {
-        type: string;
-        result?: string;
-        message?: { content?: Array<{ type: string; text?: string; name?: string }> };
-      };
+      const ev = JSON.parse(line) as { type: string; result?: string; message?: { content?: ContentBlock[] } };
+
       if (ev.type === "result" && ev.result) {
         result = ev.result;
       } else if (ev.type === "assistant" && ev.message?.content) {
         for (const block of ev.message.content) {
-          if (block.type === "text" && block.text) textParts.push(block.text);
-          else if (block.type === "tool_use" && block.name) textParts.push(`[${block.name}]`);
+          if (block.type === "text" && block.text?.trim()) {
+            steps.push({ kind: "text", text: block.text.trim() });
+          } else if (block.type === "tool_use" && block.name && block.id) {
+            const input = block.input ?? {};
+            steps.push({
+              kind: "tool_call",
+              toolName: block.name,
+              primary: toolPrimary(block.name, input),
+              secondary: toolSecondary(block.name, input),
+              toolUseId: block.id,
+            });
+          }
+          // 'thinking' blocks are skipped intentionally
+        }
+      } else if (ev.type === "user" && ev.message?.content) {
+        for (const block of ev.message.content) {
+          if (block.type === "tool_result" && block.tool_use_id) {
+            const raw = block.content;
+            const output = typeof raw === "string" ? raw
+              : Array.isArray(raw) ? raw.map((c) => c.text ?? "").join("") : "";
+            if (output.trim()) steps.push({ kind: "tool_result", output, toolUseId: block.tool_use_id });
+          }
         }
       }
     } catch { /* skip partial / unparseable lines */ }
   }
 
-  return { result, liveText: textParts.join("\n"), raw: stdout };
+  return { result, steps, raw: stdout };
 }
+
+// ── Step renderer ─────────────────────────────────────────────────────────────
+
+const TOOL_STYLE: Record<string, { label: string; cls: string }> = {
+  Bash:       { label: "$",      cls: "text-emerald-400" },
+  Read:       { label: "Read",   cls: "text-sky-400" },
+  Write:      { label: "Write",  cls: "text-orange-400" },
+  Edit:       { label: "Edit",   cls: "text-violet-400" },
+  Glob:       { label: "Glob",   cls: "text-zinc-400" },
+  Grep:       { label: "Grep",   cls: "text-yellow-400" },
+  WebFetch:   { label: "Fetch",  cls: "text-cyan-400" },
+  WebSearch:  { label: "Search", cls: "text-cyan-400" },
+  Task:       { label: "Task",   cls: "text-indigo-400" },
+};
+
+function StepRow({ step }: { step: Step }) {
+  if (step.kind === "text") {
+    return <p className="text-xs text-zinc-400 leading-relaxed whitespace-pre-wrap">{step.text}</p>;
+  }
+  if (step.kind === "tool_call") {
+    const s = TOOL_STYLE[step.toolName] ?? { label: step.toolName, cls: "text-zinc-400" };
+    const isBash = step.toolName === "Bash";
+    return (
+      <div className="font-mono text-xs space-y-0.5">
+        <div className="flex items-start gap-2">
+          <span className={cn("shrink-0 font-bold w-10 text-right", s.cls)}>{s.label}</span>
+          <span className={cn("break-all", isBash ? "text-zinc-100" : "text-zinc-300")}>{step.primary}</span>
+        </div>
+        {step.secondary && <div className="text-zinc-500 pl-12">{step.secondary}</div>}
+      </div>
+    );
+  }
+  if (step.kind === "tool_result") {
+    const lines = step.output.trimEnd().split("\n");
+    const preview = lines.slice(0, 8).join("\n");
+    const extra = lines.length - 8;
+    return (
+      <div className="font-mono text-xs text-zinc-400 pl-12 border-l-2 border-zinc-700 whitespace-pre-wrap leading-relaxed">
+        {preview}
+        {extra > 0 && <span className="text-zinc-600">{"\n"}…{extra} more line{extra > 1 ? "s" : ""}</span>}
+      </div>
+    );
+  }
+  return null;
+}
+
+function StepsView({ steps, isRunning, scrollRef }: { steps: Step[]; isRunning: boolean; scrollRef?: React.RefObject<HTMLDivElement> }) {
+  const displaySteps = steps.filter((s) => s.kind !== "result");
+  if (displaySteps.length === 0 && !isRunning) return null;
+  return (
+    <div ref={scrollRef} className="bg-zinc-900 rounded-lg p-3 overflow-y-auto max-h-80 space-y-1.5">
+      {displaySteps.length === 0
+        ? <span className="font-mono text-xs text-zinc-500 italic">Starting<span className="animate-pulse">…</span></span>
+        : displaySteps.map((step, i) => <StepRow key={i} step={step} />)}
+      {isRunning && displaySteps.length > 0 && <span className="font-mono text-xs text-blue-400 animate-pulse">▊</span>}
+    </div>
+  );
+}
+
+// ── Run card ──────────────────────────────────────────────────────────────────
 
 function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: string) => void }) {
   const isRunning = run.status === "RUNNING";
@@ -83,17 +190,18 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: stri
   const isReview = run.phase === "review";
   const isPlanDone = isPlan && run.status === "SUCCEEDED";
   const [logsOpen, setLogsOpen] = useState(isRunning || isPlanDone);
+  const [traceOpen, setTraceOpen] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const [approvalComment, setApprovalComment] = useState("");
-  const logRef = useRef<HTMLPreElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const durationSec = run.durationMs != null ? (run.durationMs / 1000).toFixed(1) : null;
-  const { result: planResult, liveText, raw } = parseClaudeOutput(run.stdout);
+  const { result: planResult, steps, raw } = parseClaudeOutput(run.stdout);
   const hasOutput = !!(run.stdout || run.stderr);
 
   useEffect(() => {
-    if (isRunning && logsOpen && logRef.current) {
-      logRef.current.scrollTop = logRef.current.scrollHeight;
+    if (isRunning && logsOpen && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [run.stdout, isRunning, logsOpen]);
 
@@ -125,8 +233,8 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: stri
 
       {run.error && <div className="px-4 pb-2.5 text-xs text-red-600">{run.error}</div>}
 
-      {/* Plan result — human-readable proposal */}
-      {isPlan && (planResult || liveText || isRunning) && (
+      {/* Plan — live step trace while running, final proposal when done */}
+      {isPlan && (steps.length > 0 || isRunning) && (
         <div className="border-t border-indigo-100">
           <button
             onClick={() => setLogsOpen((o) => !o)}
@@ -138,16 +246,20 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: stri
           </button>
           {logsOpen && (
             <div className="px-4 pb-3 space-y-2">
-              <div className="text-sm text-zinc-700 leading-relaxed whitespace-pre-wrap bg-indigo-50 rounded-lg p-3 max-h-96 overflow-y-auto">
-                {planResult
-                  ? planResult
-                  : liveText
-                  ? <>{liveText}{isRunning && <span className="animate-pulse text-indigo-400"> ▊</span>}</>
-                  : isRunning
-                  ? <span className="text-zinc-400 italic">Working…<span className="animate-pulse"> ▊</span></span>
-                  : <span className="text-zinc-400 italic">No proposal returned.</span>}
-              </div>
-              {/* Comment + approve */}
+              {/* While running: show live step trace */}
+              {isRunning && (
+                <StepsView steps={steps} isRunning={isRunning} scrollRef={scrollRef} />
+              )}
+              {/* When done: show prose proposal */}
+              {!isRunning && planResult && (
+                <div className="text-sm text-zinc-700 leading-relaxed whitespace-pre-wrap bg-indigo-50 rounded-lg p-3 max-h-96 overflow-y-auto">
+                  {planResult}
+                </div>
+              )}
+              {!isRunning && !planResult && (
+                <span className="text-xs text-zinc-400 italic">No proposal returned.</span>
+              )}
+              {/* Approve section */}
               {isPlanDone && onApprove && (
                 <div className="space-y-2 pt-1">
                   <textarea
@@ -165,10 +277,19 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: stri
                   </button>
                 </div>
               )}
+              {/* Show trace toggle (when done) */}
+              {!isRunning && steps.filter(s => s.kind !== "result").length > 0 && (
+                <button onClick={() => setTraceOpen((o) => !o)} className="text-xs text-zinc-400 hover:text-zinc-600 flex items-center gap-1">
+                  <Terminal size={10} /> {traceOpen ? "Hide" : "Show"} step trace
+                </button>
+              )}
+              {traceOpen && !isRunning && (
+                <StepsView steps={steps} isRunning={false} />
+              )}
               {/* Raw JSON toggle */}
               {planResult && (
                 <button onClick={() => setRawOpen((o) => !o)} className="text-xs text-zinc-400 hover:text-zinc-600">
-                  {rawOpen ? "Hide" : "Show"} raw output
+                  {rawOpen ? "Hide" : "Show"} raw JSON
                 </button>
               )}
               {rawOpen && (
@@ -181,7 +302,7 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: stri
         </div>
       )}
 
-      {/* Implement logs */}
+      {/* Implement / review — step-by-step trace */}
       {!isPlan && (hasOutput || isRunning) && (
         <div className="border-t border-zinc-100">
           <button
@@ -189,15 +310,17 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: stri
             className="flex items-center gap-2 w-full px-4 py-2 text-xs text-zinc-500 hover:bg-zinc-50 transition-colors"
           >
             <Terminal size={12} />
-            {isRunning ? <span className="text-blue-500 font-medium">Live output</span> : "Logs"}
+            {isRunning ? <span className="text-blue-500 font-medium">Live output</span> : "Steps"}
             {logsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
           {logsOpen && (
-            <div className="px-4 pb-3">
-              <pre ref={logRef} className="text-xs font-mono bg-zinc-900 text-zinc-200 rounded-lg p-3 overflow-auto max-h-80 whitespace-pre-wrap">
-                {[run.stdout && (parseClaudeOutput(run.stdout).result ?? parseClaudeOutput(run.stdout).liveText ?? run.stdout), run.stderr].filter(Boolean).join("\n--- stderr ---\n") || " "}
-                {isRunning && <span className="animate-pulse text-blue-400">▊</span>}
-              </pre>
+            <div className="px-4 pb-3 space-y-2">
+              <StepsView steps={steps} isRunning={isRunning} scrollRef={isRunning ? scrollRef : undefined} />
+              {run.stderr && (
+                <pre className="text-xs font-mono bg-red-950 text-red-300 rounded-lg p-2 overflow-auto max-h-32 whitespace-pre-wrap">
+                  {run.stderr.slice(0, 2000)}
+                </pre>
+              )}
             </div>
           )}
         </div>
