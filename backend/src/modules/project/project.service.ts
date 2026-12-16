@@ -37,7 +37,7 @@ export async function deleteProject(id: string, userId: string) {
 export async function addRepo(
   projectId: string,
   userId: string,
-  repo: { name: string; path: string; remoteUrl?: string },
+  repo: { name: string; path: string; remoteUrl?: string; platform?: string },
 ) {
   // verify project belongs to user
   const project = await prisma.project.findFirst({ where: { id: projectId, userId } });

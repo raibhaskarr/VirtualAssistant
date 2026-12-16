@@ -143,13 +143,22 @@ export interface DeploymentRecord {
   deployedBy: string;
 }
 
+export type RepoPlatform = "linux" | "windows" | "both";
+
 export interface ProjectRepo {
   id: string;
   projectId: string;
   name: string;
   path: string;
   remoteUrl: string | null;
+  platform: RepoPlatform;
   createdAt: string;
+}
+
+export interface GitHubRepo {
+  name: string;
+  remoteUrl: string;
+  localPath: string;
 }
 
 export interface Project {
@@ -330,7 +339,8 @@ export const api = {
   updateProject: (id: string, data: { name?: string; description?: string }) =>
     request<{ project: Project }>(`/projects/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteProject: (id: string) => request<void>(`/projects/${id}`, { method: "DELETE" }),
-  addProjectRepo: (projectId: string, data: { name: string; path: string; remoteUrl?: string }) =>
+  listGitHubRepos: () => request<{ repos: GitHubRepo[] }>("/github/repos"),
+  addProjectRepo: (projectId: string, data: { name: string; path: string; remoteUrl?: string; platform?: string }) =>
     request<{ repo: ProjectRepo }>(`/projects/${projectId}/repos`, { method: "POST", body: JSON.stringify(data) }),
   removeProjectRepo: (projectId: string, repoId: string) =>
     request<void>(`/projects/${projectId}/repos/${repoId}`, { method: "DELETE" }),

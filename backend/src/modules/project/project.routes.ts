@@ -29,6 +29,7 @@ const AddRepoSchema = z.object({
   name: z.string().min(1).max(200),
   path: z.string().min(1),
   remoteUrl: z.string().optional(),
+  platform: z.enum(["linux", "windows", "both"]).default("linux"),
 });
 
 projectRouter.get("/projects", async (req: Request, res: Response, next: NextFunction) => {
@@ -95,6 +96,31 @@ projectRouter.delete("/projects/:id/repos/:repoId", async (req: Request, res: Re
   try {
     await removeRepo(req.params.id, req.params.repoId, req.user!.id);
     res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+});
+
+projectRouter.get("/github/repos", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const token = process.env["GITHUB_TOKEN"];
+    if (!token) return res.json({ repos: [] });
+
+    const response = await fetch(
+      "https://api.github.com/user/repos?per_page=100&sort=updated&type=all",
+      { headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } },
+    );
+    if (!response.ok) return res.json({ repos: [] });
+
+    const data = (await response.json()) as Array<{ name: string; html_url: string; archived: boolean }>;
+    const repos = data
+      .filter((r) => !r.archived)
+      .map((r) => ({
+        name: r.name,
+        remoteUrl: r.html_url,
+        localPath: `/home/tsadmin/tradesocio/${r.name}`,
+      }));
+    res.json({ repos });
   } catch (err) {
     next(err);
   }
