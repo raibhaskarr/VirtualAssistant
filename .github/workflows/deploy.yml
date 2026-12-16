@@ -56,11 +56,11 @@ jobs:
         run: npm run build
 
   # Deploy only on push to develop (i.e. after a PR merge). Never runs on PR events.
-  # Writes .env from GitHub secrets (single source of truth), then invokes remote-deploy.sh via SSH.
+  # Runs directly on the self-hosted runner (the VA server itself) — no SSH needed.
   deploy:
     needs: verify
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/develop'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     concurrency:
       group: deploy-dev
       cancel-in-progress: false
@@ -68,22 +68,8 @@ jobs:
       - name: Checkout (needed for remote-deploy.sh)
         uses: actions/checkout@v4
 
-      - name: Set up SSH agent
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
-
-      - name: Add host to known_hosts
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-        run: |
-          mkdir -p ~/.ssh
-          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
-
       - name: Write .env to server
         env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
@@ -97,33 +83,27 @@ jobs:
           MS_REFRESH_TOKEN: ${{ secrets.MS_REFRESH_TOKEN }}
           AZURE_KEYVAULT_URL: ${{ secrets.AZURE_KEYVAULT_URL }}
         run: |
-          # Build .env on the runner (secrets are available here) and pipe it to the server.
-          # Optional vars are only written when non-empty so the app falls back to its defaults.
           {
             echo "NODE_ENV=production"
             echo "PORT=3030"
             echo "DATABASE_URL=${DATABASE_URL}"
             echo "JWT_SECRET=${JWT_SECRET}"
             echo "ADMIN_TOKEN=${ADMIN_TOKEN}"
-            [ -n "${MCP_USER_EMAIL}" ]         && echo "MCP_USER_EMAIL=${MCP_USER_EMAIL}"                 || true
-            [ -n "${WEBHOOK_SECRET}" ]         && echo "WEBHOOK_SECRET=${WEBHOOK_SECRET}"               || true
-            [ -n "${VOYAGE_API_KEY}" ]         && echo "VOYAGE_API_KEY=${VOYAGE_API_KEY}"                 || true
-            [ -n "${GH_INGEST_TOKEN}" ]        && echo "GITHUB_TOKEN=${GH_INGEST_TOKEN}"                  || true
-            [ -n "${MS_TENANT_ID}" ]           && echo "MS_TENANT_ID=${MS_TENANT_ID}"                     || true
-            [ -n "${MS_CLIENT_ID}" ]           && echo "MS_CLIENT_ID=${MS_CLIENT_ID}"                     || true
-            [ -n "${MS_CLIENT_SECRET}" ]       && echo "MS_CLIENT_SECRET=${MS_CLIENT_SECRET}"             || true
-            [ -n "${MS_REFRESH_TOKEN}" ]       && echo "MS_REFRESH_TOKEN=${MS_REFRESH_TOKEN}"             || true
-            [ -n "${AZURE_KEYVAULT_URL}" ]     && echo "AZURE_KEYVAULT_URL=${AZURE_KEYVAULT_URL}"         || true
+            [ -n "${MCP_USER_EMAIL}" ]     && echo "MCP_USER_EMAIL=${MCP_USER_EMAIL}"         || true
+            [ -n "${WEBHOOK_SECRET}" ]     && echo "WEBHOOK_SECRET=${WEBHOOK_SECRET}"         || true
+            [ -n "${VOYAGE_API_KEY}" ]     && echo "VOYAGE_API_KEY=${VOYAGE_API_KEY}"         || true
+            [ -n "${GH_INGEST_TOKEN}" ]    && echo "GITHUB_TOKEN=${GH_INGEST_TOKEN}"          || true
+            [ -n "${MS_TENANT_ID}" ]       && echo "MS_TENANT_ID=${MS_TENANT_ID}"             || true
+            [ -n "${MS_CLIENT_ID}" ]       && echo "MS_CLIENT_ID=${MS_CLIENT_ID}"             || true
+            [ -n "${MS_CLIENT_SECRET}" ]   && echo "MS_CLIENT_SECRET=${MS_CLIENT_SECRET}"     || true
+            [ -n "${MS_REFRESH_TOKEN}" ]   && echo "MS_REFRESH_TOKEN=${MS_REFRESH_TOKEN}"     || true
+            [ -n "${AZURE_KEYVAULT_URL}" ] && echo "AZURE_KEYVAULT_URL=${AZURE_KEYVAULT_URL}" || true
             echo "CLAUDE_BINARY=/home/tsadmin/.npm-global/bin/claude"
             echo "CLAUDE_USE_SUBSCRIPTION=true"
-          } | ssh "$DEPLOY_USER@$DEPLOY_HOST" \
-              "cat > ~/tradesocio/virtualAssistant/.env && chmod 600 ~/tradesocio/virtualAssistant/.env"
+          } > ~/tradesocio/virtualAssistant/.env
+          chmod 600 ~/tradesocio/virtualAssistant/.env
 
-      - name: Run remote deploy
+      - name: Run deploy
         env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_GIT_REF: ${{ github.sha }}
-        run: |
-          ssh "$DEPLOY_USER@$DEPLOY_HOST" \
-            "bash -s -- $DEPLOY_GIT_REF" < deploy/remote-deploy.sh
+        run: bash deploy/remote-deploy.sh "$DEPLOY_GIT_REF"
