@@ -628,7 +628,6 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
             const latestRun = task.runs[task.runs.length - 1];
             const isRunning = task.status === "RUNNING" || task.status === "PENDING";
             const planRun = task.runs.find((r) => r.phase === "plan" && r.status === "SUCCEEDED");
-            const hasImplementRun = task.runs.some((r) => r.phase === "implement");
             const isDone = task.status === "DONE";
             const hasImplementSuccess = task.runs.some((r) => r.phase === "implement" && r.status === "SUCCEEDED");
             const hasSubTasks = task.subTasks && task.subTasks.length > 0;
