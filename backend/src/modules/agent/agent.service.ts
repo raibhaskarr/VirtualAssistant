@@ -391,21 +391,21 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
         : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
 
-      if (!runSucceeded) {
-        // Auto-commit any partial work onto the branch so it's available if the user resumes.
-        await execAsync(`git -C "${worktreePath}" status --porcelain`)
-          .then(async ({ stdout: s }) => {
-            if (s.trim()) {
-              await execAsync(`git -C "${worktreePath}" add -A`);
-              await execAsync(`git -C "${worktreePath}" commit -m "WIP: partial changes (run ${run.id.slice(0, 8)})" --no-verify`);
-            }
-          })
-          .catch(() => {});
-      }
+      // Auto-commit any uncommitted changes so nothing is lost regardless of outcome.
+      // On success the agent may have left work unstaged; on failure this is the WIP state.
+      await execAsync(`git -C "${worktreePath}" status --porcelain`)
+        .then(async ({ stdout: s }) => {
+          if (s.trim()) {
+            await execAsync(`git -C "${worktreePath}" add -A`);
+            const label = runSucceeded ? "agent changes" : `WIP: partial changes (run ${run.id.slice(0, 8)})`;
+            await execAsync(`git -C "${worktreePath}" commit -m "${label}" --no-verify`);
+          }
+        })
+        .catch(() => {});
 
-      // On success: delete local branch (remote was already pushed). On failure: keep the branch so
-      // the user can resume from it — it holds the WIP commit above.
-      await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: runSucceeded ? branchName : undefined }).catch((err) => {
+      // Never delete the branch — keep it so the user can review, push, and open a PR.
+      // The branch is cleaned up after PR creation (createPrForTask).
+      await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: undefined }).catch((err) => {
         logger.warn({ err, worktreePath }, "worktree cleanup failed — manual cleanup may be needed");
       });
     }
@@ -527,17 +527,16 @@ async function executeResumeRun(
     if (worktreeCreated) {
       const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
         : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
-      if (!runSucceeded) {
-        await execAsync(`git -C "${worktreePath}" status --porcelain`)
-          .then(async ({ stdout: s }) => {
-            if (s.trim()) {
-              await execAsync(`git -C "${worktreePath}" add -A`);
-              await execAsync(`git -C "${worktreePath}" commit -m "WIP: partial changes (resume run ${newRun.id.slice(0, 8)})" --no-verify`);
-            }
-          })
-          .catch(() => {});
-      }
-      await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: runSucceeded ? branchName : undefined }).catch((err) => {
+      await execAsync(`git -C "${worktreePath}" status --porcelain`)
+        .then(async ({ stdout: s }) => {
+          if (s.trim()) {
+            await execAsync(`git -C "${worktreePath}" add -A`);
+            const label = runSucceeded ? "agent changes" : `WIP: partial changes (resume run ${newRun.id.slice(0, 8)})`;
+            await execAsync(`git -C "${worktreePath}" commit -m "${label}" --no-verify`);
+          }
+        })
+        .catch(() => {});
+      await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: undefined }).catch((err) => {
         logger.warn({ err, worktreePath }, "worktree cleanup failed");
       });
     }
