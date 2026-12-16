@@ -364,6 +364,10 @@ export const api = {
     }),
 
   // GitHub issues
+  createGitHubIssue: (data: { repo: string; title: string; body?: string; labels?: string[]; assignees?: string[] }) =>
+    request<{ issue: { number: number; title: string; htmlUrl: string; repo: string } }>("/github/issues", {
+      method: "POST", body: JSON.stringify(data),
+    }),
   listGitHubIssues: (params?: { repo?: string; limit?: number }) => {
     const p = new URLSearchParams();
     if (params?.repo) p.set("repo", params.repo);

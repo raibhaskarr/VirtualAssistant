@@ -5,7 +5,7 @@ import { cn } from "../lib/utils";
 import {
   Bot, RefreshCw, Terminal, ChevronRight, CheckCircle, GitPullRequest,
   ExternalLink, Layers, SearchCode, Send, Wrench, X, Tag, User,
-  MessageSquare, GitBranch, AlertCircle, Search, Filter,
+  MessageSquare, GitBranch, AlertCircle, Search, Filter, Plus,
 } from "lucide-react";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -573,6 +573,96 @@ function IssueDetailPanel({ issue, onClose }: { issue: GitHubIssue; onClose: () 
   );
 }
 
+// ── Create issue panel ────────────────────────────────────────────────────────
+
+function CreateIssuePanel({ repos, onCreated, onClose }: {
+  repos: string[];
+  onCreated: (issue: GitHubIssue) => void;
+  onClose: () => void;
+}) {
+  const [form, setForm] = useState({ repo: repos[0] ?? "", title: "", body: "" });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  const sel = "w-full border border-zinc-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300";
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.repo || !form.title.trim()) return;
+    setSubmitting(true); setError("");
+    try {
+      const { issue: created } = await api.createGitHubIssue({
+        repo: form.repo,
+        title: form.title.trim(),
+        body: form.body.trim() || undefined,
+      });
+      // Build a minimal GitHubIssue so we can select it immediately
+      onCreated({
+        number: created.number,
+        title: created.title,
+        body: form.body.trim() || null,
+        state: "open",
+        htmlUrl: created.htmlUrl,
+        repo: created.repo,
+        repoName: created.repo.split("/")[1] ?? created.repo,
+        labels: [],
+        assignees: [],
+        user: { login: "", avatarUrl: "" },
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        commentsCount: 0,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create issue.");
+    } finally { setSubmitting(false); }
+  };
+
+  return (
+    <div className="border-b border-zinc-200 bg-white px-4 py-3">
+      <div className="flex items-center justify-between mb-3">
+        <h2 className="text-sm font-semibold text-zinc-900 flex items-center gap-1.5">
+          <Plus size={13} className="text-indigo-500" /> New Issue
+        </h2>
+        <button onClick={onClose} className="text-zinc-400 hover:text-zinc-600"><X size={14} /></button>
+      </div>
+      <form onSubmit={handleSubmit} className="space-y-2">
+        <select className={sel} value={form.repo} onChange={(e) => setForm((f) => ({ ...f, repo: e.target.value }))} required>
+          <option value="">Select repo…</option>
+          {repos.map((r) => <option key={r} value={r}>{r.split("/")[1] ?? r}</option>)}
+        </select>
+        <input
+          className={sel}
+          placeholder="Title *"
+          value={form.title}
+          onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+          required
+          autoFocus
+        />
+        <textarea
+          className={cn(sel, "resize-y")}
+          rows={3}
+          placeholder="Description (optional)"
+          value={form.body}
+          onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))}
+        />
+        {error && <p className="text-xs text-red-600">{error}</p>}
+        <div className="flex gap-2">
+          <button
+            type="submit"
+            disabled={submitting || !form.title.trim() || !form.repo}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-lg text-sm font-medium transition-colors"
+          >
+            <Plus size={13} /> {submitting ? "Creating…" : "Create issue"}
+          </button>
+          <button type="button" onClick={onClose} className="px-3 py-1.5 text-sm text-zinc-500 hover:text-zinc-700 border border-zinc-200 rounded-lg transition-colors">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function TicketsPage() {
@@ -581,6 +671,7 @@ export default function TicketsPage() {
   const [selected, setSelected] = useState<GitHubIssue | null>(null);
   const [search, setSearch] = useState("");
   const [repoFilter, setRepoFilter] = useState("all");
+  const [showCreate, setShowCreate] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -619,6 +710,12 @@ export default function TicketsPage() {
             <button onClick={load} className="text-zinc-400 hover:text-zinc-600 transition-colors">
               <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
             </button>
+            <button
+              onClick={() => setShowCreate((v) => !v)}
+              className="flex items-center gap-1 px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-medium transition-colors"
+            >
+              <Plus size={12} /> New
+            </button>
           </div>
           <div className="flex gap-2">
             <div className="flex-1 relative">
@@ -645,6 +742,19 @@ export default function TicketsPage() {
             )}
           </div>
         </div>
+
+        {/* Create issue form */}
+        {showCreate && (
+          <CreateIssuePanel
+            repos={repos}
+            onClose={() => setShowCreate(false)}
+            onCreated={(issue) => {
+              setIssues((prev) => [issue, ...prev]);
+              setSelected(issue);
+              setShowCreate(false);
+            }}
+          />
+        )}
 
         {/* Issue list */}
         <div className="flex-1 overflow-y-auto">

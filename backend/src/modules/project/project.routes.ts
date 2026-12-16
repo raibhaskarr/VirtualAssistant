@@ -101,6 +101,55 @@ projectRouter.delete("/projects/:id/repos/:repoId", async (req: Request, res: Re
   }
 });
 
+// Create a GitHub issue in a specific repo
+projectRouter.post("/github/issues", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const token = process.env["GITHUB_TOKEN"];
+    if (!token) return res.status(500).json({ error: "GITHUB_TOKEN not configured" });
+
+    const { repo, title, body, labels, assignees } = req.body as {
+      repo?: string; title?: string; body?: string;
+      labels?: string[]; assignees?: string[];
+    };
+    if (!repo?.trim() || !title?.trim()) {
+      return res.status(400).json({ error: "repo and title are required" });
+    }
+
+    const ghRes = await fetch(`https://api.github.com/repos/${repo}/issues`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      body: JSON.stringify({
+        title: title.trim(),
+        body: body?.trim() || undefined,
+        labels: labels?.length ? labels : undefined,
+        assignees: assignees?.length ? assignees : undefined,
+      }),
+    });
+
+    if (!ghRes.ok) {
+      const e = await ghRes.json().catch(() => ({})) as { message?: string };
+      return res.status(ghRes.status).json({ error: e.message ?? `GitHub API ${ghRes.status}` });
+    }
+
+    const issue = await ghRes.json() as Record<string, unknown>;
+    res.status(201).json({
+      issue: {
+        number: issue["number"],
+        title: issue["title"],
+        htmlUrl: issue["html_url"],
+        repo,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Fetch open GitHub issues from repos the token has access to.
 // Optional query params: ?repo=owner/repo (filter to one repo), ?limit=50
 projectRouter.get("/github/issues", async (req: Request, res: Response, next: NextFunction) => {
