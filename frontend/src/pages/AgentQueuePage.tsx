@@ -578,7 +578,9 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
   const [polling, setPolling] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
+  const [implementing, setImplementing] = useState(false);
   const [resuming, setResuming] = useState<string | null>(null);
+  const [reviewMode, setReviewMode] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -615,6 +617,7 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     if (!msg || sending) return;
     setSending(true);
     setReplyText("");
+    setReviewMode(false);
     try {
       const { task: updated } = await api.sendAgentMessage(task.id, msg);
       onTaskUpdated(updated);
@@ -622,6 +625,17 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
       setReplyText(msg); // restore on failure
       alert(err instanceof Error ? err.message : "Failed to send message");
     } finally { setSending(false); }
+  };
+
+  const handleImplement = async () => {
+    if (implementing) return;
+    setImplementing(true);
+    try {
+      const { task: updated } = await api.sendAgentMessage(task.id, "Looks good. Please go ahead and implement this.");
+      onTaskUpdated(updated);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to start implementation");
+    } finally { setImplementing(false); }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -714,26 +728,58 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
         )}
       </div>
 
-      {/* Reply input */}
+      {/* Action area */}
       <div className="shrink-0 border-t border-zinc-200 bg-white px-4 py-3">
         {canReply ? (
-          <div className="flex gap-2 items-end">
-            <textarea
-              ref={textareaRef}
-              className="flex-1 border border-zinc-200 rounded-xl px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white min-h-[40px] max-h-32"
-              placeholder="Reply to continue the conversation… (Enter to send, Shift+Enter for newline)"
-              value={replyText}
-              onChange={(e) => setReplyText(e.target.value)}
-              onKeyDown={handleKeyDown}
-              rows={1}
-            />
-            <button
-              onClick={handleSend}
-              disabled={!replyText.trim() || sending}
-              className="flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors shrink-0"
-            >
-              {sending ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
-            </button>
+          <div className="space-y-2">
+            {/* Primary actions */}
+            {!reviewMode && (
+              <div className="flex gap-2">
+                <button
+                  onClick={handleImplement}
+                  disabled={implementing}
+                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors"
+                >
+                  {implementing ? <RefreshCw size={14} className="animate-spin" /> : <Wrench size={14} />}
+                  Implement
+                </button>
+                <button
+                  onClick={() => { setReviewMode(true); setTimeout(() => textareaRef.current?.focus(), 50); }}
+                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 text-zinc-700 rounded-xl text-sm font-medium transition-colors"
+                >
+                  <Send size={14} /> Review Plan
+                </button>
+              </div>
+            )}
+            {/* Review / feedback input */}
+            {reviewMode && (
+              <div className="flex gap-2 items-end">
+                <textarea
+                  ref={textareaRef}
+                  className="flex-1 border border-zinc-200 rounded-xl px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white min-h-[40px] max-h-32"
+                  placeholder="Share feedback or ask for changes… (Enter to send, Shift+Enter for newline)"
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  rows={2}
+                />
+                <div className="flex flex-col gap-1 shrink-0">
+                  <button
+                    onClick={handleSend}
+                    disabled={!replyText.trim() || sending}
+                    className="flex items-center gap-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors"
+                  >
+                    {sending ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
+                  </button>
+                  <button
+                    onClick={() => { setReviewMode(false); setReplyText(""); }}
+                    className="flex items-center justify-center px-3 py-1.5 text-xs text-zinc-400 hover:text-zinc-600 border border-zinc-200 rounded-xl transition-colors"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : isActive ? (
           <p className="text-xs text-zinc-400 text-center py-1">Agent is working… you can reply once it's done</p>
