@@ -592,12 +592,11 @@ async function autoPushAndCreatePr(opts: {
   const ownerRepo = extractOwnerRepo(task.repoPath, rawRemote);
   if (!ownerRepo) return;
 
-  // Skip if branch has no commits ahead of origin/develop (agent made no changes).
-  const { stdout: aheadOut } = await execAsync(
-    `git -C "${worktreePath}" rev-list --count origin/develop..HEAD 2>/dev/null || echo 0`
-  ).catch(() => ({ stdout: "0" }));
-  if (parseInt(aheadOut.trim(), 10) === 0) {
-    logger.info({ runId: run.id, branchName }, "agent branch has no commits ahead of develop — skipping push+PR");
+  // Skip if the branch HEAD is identical to local develop — agent made no commits.
+  const baseSha = await execAsync(`git -C "${localRepoPath}" rev-parse develop 2>/dev/null || git -C "${localRepoPath}" rev-parse main 2>/dev/null`).then(r => r.stdout.trim()).catch(() => "");
+  const headSha = await execAsync(`git -C "${worktreePath}" rev-parse HEAD`).then(r => r.stdout.trim()).catch(() => "");
+  if (!baseSha || baseSha === headSha) {
+    logger.info({ runId: run.id, branchName }, "agent branch has no commits ahead of base — skipping push+PR");
     return;
   }
 
