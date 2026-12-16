@@ -140,40 +140,9 @@ fetch_anthropic_token() {
   ANTHROPIC_TOKEN=$(echo "$ANTH_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['access_token'])" 2>/dev/null) \
     || { log "WARNING: Anthropic token exchange failed — skipping"; return 0; }
 
-  # Write token into ~/.claude/.credentials.json so the claude CLI picks it up
-  log "updating ~/.claude/.credentials.json"
-  python3 - "${ANTHROPIC_TOKEN}" <<'PYEOF'
-import json, sys, os, time
-token = sys.argv[1]
-expires_at = int(time.time()) + 3300
-CRED_PATHS = [
-    os.path.expanduser("~/.claude/.credentials.json"),
-    os.path.expanduser("~/.config/claude/credentials.json"),
-]
-def patch(obj, token, expires_at):
-    if not isinstance(obj, dict): return
-    if "access_token" in obj: obj["access_token"] = token
-    if "expires_at" in obj: obj["expires_at"] = expires_at
-    for v in obj.values(): patch(v, token, expires_at)
-updated = False
-for path in CRED_PATHS:
-    if os.path.exists(path):
-        with open(path) as f: creds = json.load(f)
-        patch(creds, token, expires_at)
-        with open(path, "w") as f: json.dump(creds, f, indent=2)
-        os.chmod(path, 0o600)
-        print(f"patched {path}")
-        updated = True
-        break
-if not updated:
-    path = os.path.expanduser("~/.claude/.credentials.json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        json.dump({"access_token": token, "token_type": "Bearer", "expires_at": expires_at, "scope": "workspace:developer"}, f, indent=2)
-    os.chmod(path, 0o600)
-    print(f"created {path}")
-PYEOF
-
+  # ~/.claude/.credentials.json is NOT touched — the claude CLI uses
+  # CLAUDE_USE_SUBSCRIPTION=true with existing subscription credentials.
+  # This MI token is only for direct Anthropic SDK calls in the backend.
   log "writing ANTHROPIC_API_KEY to .env"
   if grep -q "^ANTHROPIC_API_KEY=" "${ENV_FILE}" 2>/dev/null; then
     sed -i "s|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=${ANTHROPIC_TOKEN}|" "${ENV_FILE}"

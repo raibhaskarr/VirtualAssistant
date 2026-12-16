@@ -56,65 +56,11 @@ ANTH_RESP=$(curl -s -X POST "https://api.anthropic.com/v1/oauth/token" \
 ANTHROPIC_TOKEN=$(echo "$ANTH_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['access_token'])" 2>/dev/null) \
   || { log "ERROR: failed to get Anthropic token: $ANTH_RESP"; exit 1; }
 
-# ── 1. Write token into ~/.claude/.credentials.json ──────────────────────────
-# The claude CLI reads this file when CLAUDE_USE_SUBSCRIPTION=true.
-# We update access_token + expires_at in-place, preserving any other fields
-# (account info, etc.) so the CLI's session context stays intact.
-log "updating ~/.claude/.credentials.json"
-python3 - "${ANTHROPIC_TOKEN}" <<'PYEOF'
-import json, sys, os, time
-
-token = sys.argv[1]
-# Set expiry to 55 minutes — slightly under the 1-hour token lifetime.
-# The timer fires at 50 min so the token is always refreshed before the CLI sees it expire.
-expires_at = int(time.time()) + 3300
-
-CRED_PATHS = [
-    os.path.expanduser("~/.claude/.credentials.json"),
-    os.path.expanduser("~/.config/claude/credentials.json"),
-]
-
-def patch(obj, token, expires_at):
-    """Recursively update access_token / expires_at wherever they appear."""
-    if not isinstance(obj, dict):
-        return
-    if "access_token" in obj:
-        obj["access_token"] = token
-    if "expires_at" in obj:
-        obj["expires_at"] = expires_at
-    for v in obj.values():
-        patch(v, token, expires_at)
-
-updated = False
-for path in CRED_PATHS:
-    if os.path.exists(path):
-        with open(path) as f:
-            creds = json.load(f)
-        patch(creds, token, expires_at)
-        with open(path, "w") as f:
-            json.dump(creds, f, indent=2)
-        os.chmod(path, 0o600)
-        print(f"patched {path}")
-        updated = True
-        break
-
-if not updated:
-    # No existing credentials file — create a minimal one.
-    path = os.path.expanduser("~/.claude/.credentials.json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    creds = {
-        "access_token": token,
-        "token_type": "Bearer",
-        "expires_at": expires_at,
-        "scope": "workspace:developer"
-    }
-    with open(path, "w") as f:
-        json.dump(creds, f, indent=2)
-    os.chmod(path, 0o600)
-    print(f"created {path}")
-PYEOF
-
-# ── 2. Also write to .env for the backend Anthropic SDK ──────────────────────
+# ── Write token to .env for the backend Anthropic SDK ────────────────────────
+# NOTE: ~/.claude/.credentials.json is NOT touched here. The claude CLI uses
+# CLAUDE_USE_SUBSCRIPTION=true with the existing subscription credentials
+# (which have a long-lived refresh token). This MI token is only for direct
+# Anthropic SDK calls in the backend (tickets AI, signal grouping, etc.).
 log "writing ANTHROPIC_API_KEY to .env"
 if grep -q "^ANTHROPIC_API_KEY=" "${ENV_FILE}" 2>/dev/null; then
   sed -i "s|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=${ANTHROPIC_TOKEN}|" "${ENV_FILE}"
