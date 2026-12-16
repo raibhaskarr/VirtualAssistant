@@ -115,6 +115,7 @@ jobs:
             [ -n "${MS_REFRESH_TOKEN}" ]       && echo "MS_REFRESH_TOKEN=${MS_REFRESH_TOKEN}"             || true
             [ -n "${AZURE_KEYVAULT_URL}" ]     && echo "AZURE_KEYVAULT_URL=${AZURE_KEYVAULT_URL}"         || true
             echo "CLAUDE_BINARY=/home/tsadmin/.npm-global/bin/claude"
+            echo "CLAUDE_USE_SUBSCRIPTION=true"
           } | ssh "$DEPLOY_USER@$DEPLOY_HOST" \
               "cat > ~/tradesocio/virtualAssistant/.env && chmod 600 ~/tradesocio/virtualAssistant/.env"
 

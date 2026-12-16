@@ -146,7 +146,7 @@ fetch_anthropic_token() {
   else
     echo "ANTHROPIC_API_KEY=${ANTHROPIC_TOKEN}" >> "${ENV_FILE}"
   fi
-  sed -i '/^CLAUDE_USE_SUBSCRIPTION=/d' "${ENV_FILE}" || true
+  # CLAUDE_USE_SUBSCRIPTION stays — claude CLI uses subscription auth, not this token
   export ANTHROPIC_API_KEY="$ANTHROPIC_TOKEN"
   log "Anthropic API token obtained (valid 1 hour)"
 }

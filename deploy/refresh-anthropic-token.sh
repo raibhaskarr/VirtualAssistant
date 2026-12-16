@@ -61,7 +61,7 @@ else
   echo "ANTHROPIC_API_KEY=${ANTHROPIC_TOKEN}" >> "${ENV_FILE}"
 fi
 # Remove CLAUDE_USE_SUBSCRIPTION if present (no longer needed)
-sed -i '/^CLAUDE_USE_SUBSCRIPTION=/d' "${ENV_FILE}" || true
+# CLAUDE_USE_SUBSCRIPTION stays in .env — claude CLI uses subscription, not this token
 
 log "restarting virtualassistant.service"
 systemctl --user restart virtualassistant
