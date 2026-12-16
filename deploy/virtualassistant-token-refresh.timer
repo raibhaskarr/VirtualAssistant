@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Anthropic API token every 50 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=50min
+Unit=virtualassistant-token-refresh.service
+
+[Install]
+WantedBy=timers.target

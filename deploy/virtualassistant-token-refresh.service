@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh Anthropic API token for virtualAssistant
+
+[Service]
+Type=oneshot
+ExecStart=%h/tradesocio/virtualAssistant/deploy/refresh-anthropic-token.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=anthropic-token-refresh
