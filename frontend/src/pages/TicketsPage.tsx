@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api, type Ticket, type TicketComment, type TicketStatus, type TicketPriority, type TicketIssueType, type TodoItem, type AgentTask, type AgentName, type Project } from "../api";
 import { TRADESOCIO_REPOS, repoFromLabels, repoToLabel } from "../lib/repos";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, Bug, Star, Zap, ClipboardList, Wrench, CheckSquare, Bot, Play, RefreshCw, Terminal, ChevronRight, CheckCircle, FlaskConical, GitPullRequest, ExternalLink, Layers, SearchCode } from "lucide-react";
+import { Plus, X, ChevronDown, Bug, Star, Zap, ClipboardList, Wrench, CheckSquare, Bot, Play, RefreshCw, Terminal, ChevronRight, CheckCircle, FlaskConical, GitPullRequest, ExternalLink, Layers, SearchCode, Send } from "lucide-react";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -379,7 +379,10 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
   const [form, setForm] = useState({ repoPath: "", agents: ["claude-code"] as AgentName[], projectId: "" });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [approvalComments, setApprovalComments] = useState<Record<string, string>>({});
+  const [replyTexts, setReplyTexts] = useState<Record<string, string>>({});
+  const [reviewModes, setReviewModes] = useState<Record<string, boolean>>({});
+  const [sendingMsg, setSendingMsg] = useState<Record<string, boolean>>({});
+  const [implementingTask, setImplementingTask] = useState<Record<string, boolean>>({});
   const [creatingReview, setCreatingReview] = useState<Record<string, boolean>>({});
 
   const loadTasks = useCallback(async () => {
@@ -626,15 +629,17 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
             const isRunning = task.status === "RUNNING" || task.status === "PENDING";
             const planRun = task.runs.find((r) => r.phase === "plan" && r.status === "SUCCEEDED");
             const hasImplementRun = task.runs.some((r) => r.phase === "implement");
-            const awaitingApproval = !!planRun && !hasImplementRun;
             const isDone = task.status === "DONE";
             const hasImplementSuccess = task.runs.some((r) => r.phase === "implement" && r.status === "SUCCEEDED");
             const hasSubTasks = task.subTasks && task.subTasks.length > 0;
+            const hasSession = task.runs.some((r) => r.sessionId);
+            const canInteract = !isRunning && hasSession;
 
-            // Parse Claude's stream-json output (NDJSON) to get readable proposal text
+            // Parse the latest finished run's output to get a readable result preview
+            const resultSourceRun = [...task.runs].reverse().find((r) => r.status === "SUCCEEDED" && r.stdout) ?? planRun;
             let planResult: string | null = null;
-            if (planRun?.stdout) {
-              const lines = planRun.stdout.split("\n").filter((l) => l.trim());
+            if (resultSourceRun?.stdout) {
+              const lines = resultSourceRun.stdout.split("\n").filter((l) => l.trim());
               for (const line of lines) {
                 try {
                   const ev = JSON.parse(line) as { type?: string; result?: string };
@@ -642,14 +647,13 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
                 } catch { /* skip */ }
               }
               if (!planResult) {
-                // Fallback: try single-JSON (old format) or raw text
-                try { planResult = (JSON.parse(planRun.stdout) as { result?: string }).result ?? planRun.stdout; }
-                catch { planResult = planRun.stdout; }
+                try { planResult = (JSON.parse(resultSourceRun.stdout) as { result?: string }).result ?? resultSourceRun.stdout; }
+                catch { planResult = resultSourceRun.stdout; }
               }
             }
 
             return (
-              <div key={task.id} className={cn("border rounded-lg overflow-hidden", awaitingApproval ? "border-indigo-200 bg-indigo-50/30" : "border-zinc-200 bg-zinc-50")}>
+              <div key={task.id} className={cn("border rounded-lg overflow-hidden", canInteract ? "border-indigo-200 bg-indigo-50/30" : "border-zinc-200 bg-zinc-50")}>
                 <div className="flex items-center gap-2 px-3 py-2">
                   <Bot size={12} className={cn("shrink-0", isRunning ? "text-blue-500 animate-pulse" : "text-zinc-400")} />
                   <span className="text-xs font-mono text-zinc-400 shrink-0">{taskLabel(task)}</span>
@@ -659,9 +663,9 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
                       <Layers size={9} /> Project
                     </span>
                   )}
-                  {awaitingApproval && (
+                  {canInteract && !isRunning && (
                     <span className="flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 shrink-0">
-                      <FlaskConical size={10} /> Plan ready
+                      <FlaskConical size={10} /> Needs input
                     </span>
                   )}
                   <span className={cn("text-xs font-medium px-2 py-0.5 rounded-full shrink-0", STATUS_RUN_COLOR[task.status] ?? STATUS_RUN_COLOR.PENDING)}>
@@ -689,8 +693,8 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
                   </div>
                 )}
 
-                {/* Plan proposal preview */}
-                {awaitingApproval && planResult && (
+                {/* Agent result preview */}
+                {canInteract && planResult && (
                   <div className="px-3 pb-2">
                     <p className="text-xs text-zinc-600 leading-relaxed bg-white border border-indigo-100 rounded-lg p-2.5 max-h-32 overflow-y-auto whitespace-pre-wrap">
                       {planResult}
@@ -698,7 +702,7 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
                   </div>
                 )}
 
-                {latestRun && !awaitingApproval && (
+                {latestRun && !canInteract && (
                   <div className="px-3 pb-2 flex items-center gap-2 text-xs text-zinc-400">
                     <span>{latestRun.agent}</span>
                     {latestRun.durationMs != null && <span>· {(latestRun.durationMs / 1000).toFixed(1)}s</span>}
@@ -708,29 +712,85 @@ function AgentSection({ ticket }: { ticket: Ticket }) {
                 )}
 
                 <div className="border-t border-zinc-100 px-3 py-2 space-y-2">
-                  {awaitingApproval && (
+                  {canInteract && (
                     <div className="space-y-1.5">
-                      <textarea
-                        className="w-full border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white"
-                        rows={2}
-                        placeholder="Answer Claude's question or add feedback (optional)…"
-                        value={approvalComments[task.id] ?? ""}
-                        onChange={(e) => setApprovalComments((prev) => ({ ...prev, [task.id]: e.target.value }))}
-                      />
-                      <button
-                        onClick={async () => {
-                          try {
-                            const comment = approvalComments[task.id];
-                            const { task: updated } = await api.approveAgentTask(task.id, comment || undefined);
-                            setTasks((prev) => prev.map((t) => t.id === updated.id ? updated : t));
-                          } catch (err) {
-                            alert(err instanceof Error ? err.message : "Failed to approve");
-                          }
-                        }}
-                        className="flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg transition-colors"
-                      >
-                        <CheckCircle size={11} /> Approve & Implement
-                      </button>
+                      {!reviewModes[task.id] ? (
+                        <div className="flex gap-1.5">
+                          <button
+                            disabled={implementingTask[task.id]}
+                            onClick={async () => {
+                              setImplementingTask((p) => ({ ...p, [task.id]: true }));
+                              try {
+                                const { task: updated } = await api.sendAgentMessage(task.id, "Looks good. Please go ahead and implement this.");
+                                setTasks((prev) => prev.map((t) => t.id === updated.id ? updated : t));
+                              } catch (err) {
+                                alert(err instanceof Error ? err.message : "Failed");
+                              } finally { setImplementingTask((p) => ({ ...p, [task.id]: false })); }
+                            }}
+                            className="flex-1 flex items-center justify-center gap-1 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 px-2.5 py-1.5 rounded-lg transition-colors"
+                          >
+                            <Wrench size={11} /> {implementingTask[task.id] ? "Starting…" : "Implement"}
+                          </button>
+                          <button
+                            onClick={() => setReviewModes((p) => ({ ...p, [task.id]: true }))}
+                            className="flex-1 flex items-center justify-center gap-1 text-xs font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 rounded-lg transition-colors"
+                          >
+                            <Send size={11} /> Review Plan
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          <textarea
+                            className="w-full border border-zinc-200 rounded-lg px-2.5 py-1.5 text-xs resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white"
+                            rows={2}
+                            placeholder="Share feedback or ask for changes…"
+                            value={replyTexts[task.id] ?? ""}
+                            onChange={(e) => setReplyTexts((prev) => ({ ...prev, [task.id]: e.target.value }))}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.shiftKey) {
+                                e.preventDefault();
+                                const msg = replyTexts[task.id]?.trim();
+                                if (!msg || sendingMsg[task.id]) return;
+                                setSendingMsg((p) => ({ ...p, [task.id]: true }));
+                                setReplyTexts((p) => ({ ...p, [task.id]: "" }));
+                                setReviewModes((p) => ({ ...p, [task.id]: false }));
+                                api.sendAgentMessage(task.id, msg)
+                                  .then(({ task: updated }) => setTasks((prev) => prev.map((t) => t.id === updated.id ? updated : t)))
+                                  .catch((err) => { setReplyTexts((p) => ({ ...p, [task.id]: msg })); alert(err instanceof Error ? err.message : "Failed"); })
+                                  .finally(() => setSendingMsg((p) => ({ ...p, [task.id]: false })));
+                              }
+                            }}
+                          />
+                          <div className="flex gap-1.5">
+                            <button
+                              disabled={!replyTexts[task.id]?.trim() || sendingMsg[task.id]}
+                              onClick={async () => {
+                                const msg = replyTexts[task.id]?.trim();
+                                if (!msg || sendingMsg[task.id]) return;
+                                setSendingMsg((p) => ({ ...p, [task.id]: true }));
+                                setReplyTexts((p) => ({ ...p, [task.id]: "" }));
+                                setReviewModes((p) => ({ ...p, [task.id]: false }));
+                                try {
+                                  const { task: updated } = await api.sendAgentMessage(task.id, msg);
+                                  setTasks((prev) => prev.map((t) => t.id === updated.id ? updated : t));
+                                } catch (err) {
+                                  setReplyTexts((p) => ({ ...p, [task.id]: msg }));
+                                  alert(err instanceof Error ? err.message : "Failed");
+                                } finally { setSendingMsg((p) => ({ ...p, [task.id]: false })); }
+                              }}
+                              className="flex-1 flex items-center justify-center gap-1 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 px-2.5 py-1.5 rounded-lg transition-colors"
+                            >
+                              <Send size={11} /> {sendingMsg[task.id] ? "Sending…" : "Send"}
+                            </button>
+                            <button
+                              onClick={() => { setReviewModes((p) => ({ ...p, [task.id]: false })); setReplyTexts((p) => ({ ...p, [task.id]: "" })); }}
+                              className="px-2.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-600 border border-zinc-200 rounded-lg transition-colors"
+                            >
+                              <X size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                   <div className="flex items-center gap-2 flex-wrap">
