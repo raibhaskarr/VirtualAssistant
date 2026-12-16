@@ -590,6 +590,15 @@ async function autoPushAndCreatePr(opts: {
   const ownerRepo = extractOwnerRepo(task.repoPath, rawRemote);
   if (!ownerRepo) return;
 
+  // Skip if branch has no commits ahead of origin/develop (agent made no changes).
+  const { stdout: aheadOut } = await execAsync(
+    `git -C "${worktreePath}" rev-list --count origin/develop..HEAD 2>/dev/null || echo 0`
+  ).catch(() => ({ stdout: "0" }));
+  if (parseInt(aheadOut.trim(), 10) === 0) {
+    logger.info({ runId: run.id, branchName }, "agent branch has no commits ahead of develop — skipping push+PR");
+    return;
+  }
+
   // Push using token-authenticated HTTPS URL.
   const pushUrl = rawRemote.replace("https://github.com/", `https://${ghToken}@github.com/`) + ".git";
   await execAsync(`git -C "${worktreePath}" push "${pushUrl}" "${branchName}" --force-with-lease`);
