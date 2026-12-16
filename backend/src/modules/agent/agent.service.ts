@@ -13,6 +13,9 @@ import {
   createWorktree,
   removeWorktree,
   pickUniqueWorktreePath,
+  spawnCli,
+  getChangedFiles,
+  mergeEnv,
 } from "@pravnix/ai-node";
 import { prisma } from "../../config/prisma";
 import { logger } from "../../config/logger";
@@ -269,21 +272,26 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
     return;
   }
 
-  await prisma.agentRun.update({ where: { id: run.id }, data: { status: "RUNNING" } });
-
   const branchName = `va-${task.id.slice(0, 8)}-${run.agent}`;
+  await prisma.agentRun.update({ where: { id: run.id }, data: { status: "RUNNING", branchName } });
+
   const worktreePath = pickUniqueWorktreePath(WORKTREE_BASE, `${task.id.slice(0, 8)}-${run.agent}`);
 
   logger.info({ runId: run.id, agent: run.agent, worktreePath }, "agent run starting");
 
+  let runSucceeded = false;
+  let worktreeCreated = false;
+
   try {
     const localRepoPath = await ensureRepo(task.repoPath);
     await createWorktree({ repoPath: localRepoPath, worktreePath, branch: branchName });
+    worktreeCreated = true;
 
     // Accumulate stdout/stderr and flush to DB every 3s so the UI can show live progress.
     let liveStdout = "";
     let liveStderr = "";
     let dirty = false;
+    let sessionIdSaved = false;
 
     const flushLive = async () => {
       if (!dirty) return;
@@ -316,13 +324,30 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
     const result = await cli.run({
       task: taskPrompt,
       worktreePath,
-      timeoutMs: 10 * 60 * 1000,
+      timeoutMs: 2 * 60 * 60 * 1000, // 2 hours — complex tasks can take a while
       allowedTools,
-      onStdout: (chunk) => { liveStdout += chunk; dirty = true; },
+      onStdout: (chunk) => {
+        liveStdout += chunk;
+        dirty = true;
+        // Extract session_id from first NDJSON system line so this run can be resumed later
+        if (!sessionIdSaved) {
+          const nl = liveStdout.indexOf("\n");
+          if (nl !== -1) {
+            sessionIdSaved = true;
+            try {
+              const ev = JSON.parse(liveStdout.slice(0, nl)) as { session_id?: string };
+              if (ev.session_id) {
+                prisma.agentRun.update({ where: { id: run.id }, data: { sessionId: ev.session_id } }).catch(() => {});
+              }
+            } catch { /* first line not yet parseable */ }
+          }
+        }
+      },
       onStderr: (chunk) => { liveStderr += chunk; dirty = true; },
     });
 
     clearInterval(flushInterval);
+    runSucceeded = result.success;
 
     await prisma.agentRun.update({
       where: { id: run.id },
@@ -362,13 +387,191 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       .update({ where: { id: run.id }, data: { status: "FAILED", error: message, completedAt: new Date() } })
       .catch(() => undefined);
   } finally {
-    const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
-      : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
-    // deleteBranch removes the local branch; the remote branch pushed above is unaffected.
-    await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: branchName }).catch((err) => {
-      logger.warn({ err, worktreePath }, "worktree cleanup failed — manual cleanup may be needed");
-    });
+    if (worktreeCreated) {
+      const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
+        : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+
+      if (!runSucceeded) {
+        // Auto-commit any partial work onto the branch so it's available if the user resumes.
+        await execAsync(`git -C "${worktreePath}" status --porcelain`)
+          .then(async ({ stdout: s }) => {
+            if (s.trim()) {
+              await execAsync(`git -C "${worktreePath}" add -A`);
+              await execAsync(`git -C "${worktreePath}" commit -m "WIP: partial changes (run ${run.id.slice(0, 8)})" --no-verify`);
+            }
+          })
+          .catch(() => {});
+      }
+
+      // On success: delete local branch (remote was already pushed). On failure: keep the branch so
+      // the user can resume from it — it holds the WIP commit above.
+      await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: runSucceeded ? branchName : undefined }).catch((err) => {
+        logger.warn({ err, worktreePath }, "worktree cleanup failed — manual cleanup may be needed");
+      });
+    }
   }
+}
+
+// ── Resume a failed / timed-out implement run ─────────────────────────────────
+
+async function executeResumeRun(
+  task: AgentTask,
+  newRun: AgentRun,
+  branchName: string,
+  sessionId: string,
+): Promise<void> {
+  await prisma.agentRun.update({ where: { id: newRun.id }, data: { status: "RUNNING", branchName } });
+
+  const worktreePath = pickUniqueWorktreePath(WORKTREE_BASE, `${task.id.slice(0, 8)}-${newRun.agent}-resume`);
+  logger.info({ runId: newRun.id, sessionId, branchName, worktreePath }, "agent resume run starting");
+
+  let runSucceeded = false;
+  let worktreeCreated = false;
+
+  let liveStdout = "";
+  let liveStderr = "";
+  let dirty = false;
+  let sessionIdSaved = false;
+
+  const flushLive = async () => {
+    if (!dirty) return;
+    dirty = false;
+    await prisma.agentRun
+      .update({ where: { id: newRun.id }, data: { stdout: truncateStreamJson(liveStdout, 200_000), stderr: liveStderr.slice(0, 10_000) } })
+      .catch(() => undefined);
+  };
+
+  const flushInterval = setInterval(flushLive, 3000);
+
+  try {
+    const localRepoPath = await ensureRepo(task.repoPath);
+    // The branch already has partial work from the previous run. Create a new worktree for it.
+    await createWorktree({ repoPath: localRepoPath, worktreePath, branch: branchName });
+    worktreeCreated = true;
+
+    const claudeBinary = process.env["CLAUDE_BINARY"] ?? "claude";
+    const spawnEnv = mergeEnv(claudeEnv ?? {});
+
+    const spawn = await spawnCli({
+      binary: claudeBinary,
+      args: ["--resume", sessionId, "--output-format", "stream-json", "--verbose"],
+      cwd: worktreePath,
+      env: spawnEnv,
+      timeoutMs: 2 * 60 * 60 * 1000,
+      onStdout: (chunk) => {
+        liveStdout += chunk;
+        dirty = true;
+        if (!sessionIdSaved) {
+          const nl = liveStdout.indexOf("\n");
+          if (nl !== -1) {
+            sessionIdSaved = true;
+            try {
+              const ev = JSON.parse(liveStdout.slice(0, nl)) as { session_id?: string };
+              if (ev.session_id) {
+                prisma.agentRun.update({ where: { id: newRun.id }, data: { sessionId: ev.session_id } }).catch(() => {});
+              }
+            } catch { /* ok */ }
+          }
+        }
+      },
+      onStderr: (chunk) => { liveStderr += chunk; dirty = true; },
+    });
+
+    clearInterval(flushInterval);
+    runSucceeded = spawn.exitCode === 0 && !spawn.aborted && !spawn.timedOut;
+
+    const changedFiles = await getChangedFiles(worktreePath);
+    const errorMsg = !runSucceeded
+      ? spawn.timedOut ? "claude-code subprocess exceeded its timeout."
+        : spawn.aborted ? "claude-code subprocess was aborted."
+        : `claude-code subprocess exited with code ${spawn.exitCode}.`
+      : null;
+
+    await prisma.agentRun.update({
+      where: { id: newRun.id },
+      data: {
+        status: runSucceeded ? "SUCCEEDED" : "FAILED",
+        exitCode: spawn.exitCode,
+        stdout: truncateStreamJson(liveStdout, 200_000),
+        stderr: liveStderr.slice(0, 10_000),
+        durationMs: spawn.durationMs,
+        changedFiles: changedFiles as unknown as never,
+        error: errorMsg,
+        completedAt: new Date(),
+      },
+    });
+
+    if (runSucceeded) {
+      const ghToken = process.env["GITHUB_TOKEN"];
+      const { stdout: remoteOut } = await execAsync(`git -C "${worktreePath}" remote get-url origin`).catch(() => ({ stdout: "" }));
+      const rawRemote = remoteOut.trim()
+        .replace(/^git@github\.com:/, "https://github.com/")
+        .replace(/\.git$/, "");
+      const pushUrl = ghToken && rawRemote.includes("github.com")
+        ? rawRemote.replace("https://github.com/", `https://${ghToken}@github.com/`) + ".git"
+        : "origin";
+      await execAsync(`git -C "${worktreePath}" push "${pushUrl}" "${branchName}" --force-with-lease`)
+        .then(() => logger.info({ runId: newRun.id, branchName }, "resume branch pushed"))
+        .catch((err) => logger.warn({ err, branchName }, "resume branch push failed"));
+    }
+
+    logger.info({ runId: newRun.id, success: runSucceeded }, "agent resume run done");
+  } catch (err) {
+    clearInterval(flushInterval);
+    const message = err instanceof Error ? err.message : String(err);
+    logger.error({ err, runId: newRun.id }, "agent resume run threw");
+    await prisma.agentRun
+      .update({ where: { id: newRun.id }, data: { status: "FAILED", error: message, completedAt: new Date() } })
+      .catch(() => undefined);
+  } finally {
+    if (worktreeCreated) {
+      const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
+        : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+      if (!runSucceeded) {
+        await execAsync(`git -C "${worktreePath}" status --porcelain`)
+          .then(async ({ stdout: s }) => {
+            if (s.trim()) {
+              await execAsync(`git -C "${worktreePath}" add -A`);
+              await execAsync(`git -C "${worktreePath}" commit -m "WIP: partial changes (resume run ${newRun.id.slice(0, 8)})" --no-verify`);
+            }
+          })
+          .catch(() => {});
+      }
+      await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: runSucceeded ? branchName : undefined }).catch((err) => {
+        logger.warn({ err, worktreePath }, "worktree cleanup failed");
+      });
+    }
+  }
+}
+
+export async function resumeAgentRun(taskId: string, runId: string, userId: string): Promise<{ task: AgentTask & { runs: AgentRun[] } }> {
+  const task = await prisma.agentTask.findFirst({
+    where: { id: taskId, userId },
+    include: { runs: { orderBy: { createdAt: "asc" } } },
+  });
+  if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
+
+  const originalRun = task.runs.find((r) => r.id === runId);
+  if (!originalRun) throw Object.assign(new Error("Run not found"), { statusCode: 404 });
+  if (originalRun.status !== "FAILED") throw Object.assign(new Error("Only FAILED runs can be resumed"), { statusCode: 400 });
+
+  const { sessionId, branchName } = originalRun as typeof originalRun & { sessionId?: string; branchName?: string };
+  if (!sessionId) throw Object.assign(new Error("No session ID on this run — it cannot be resumed (session was not captured)"), { statusCode: 400 });
+  if (!branchName) throw Object.assign(new Error("No branch name on this run — it cannot be resumed"), { statusCode: 400 });
+
+  const newRun = await prisma.agentRun.create({
+    data: { taskId: task.id, agent: originalRun.agent, phase: originalRun.phase, status: "PENDING" },
+  });
+
+  await prisma.agentTask.update({ where: { id: task.id }, data: { status: "RUNNING" } });
+
+  void executeResumeRun(task, newRun, branchName, sessionId);
+
+  const updated = await prisma.agentTask.findFirst({
+    where: { id: taskId },
+    include: { runs: { orderBy: { createdAt: "asc" } }, subTasks: { include: { runs: { orderBy: { createdAt: "asc" } } } } },
+  });
+  return { task: updated! };
 }
 
 function extractOwnerRepo(repoPath: string, remoteUrl: string | null): string | null {

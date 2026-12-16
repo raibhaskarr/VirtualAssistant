@@ -110,6 +110,8 @@ model AgentRun {
   durationMs   Int?
   changedFiles Json           @default("[]")
   error        String?
+  sessionId    String?        // claude session_id — allows resuming a timed-out run
+  branchName   String?        // git branch used; kept after failure so resume can re-use it
   createdAt    DateTime       @default(now())
   completedAt  DateTime?
 

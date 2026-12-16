@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { api, type AgentTask, type AgentRun, type AgentName } from "../api";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, CheckCircle, FlaskConical, GitPullRequest, ExternalLink, Hash, Layers, SearchCode } from "lucide-react";
+import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, CheckCircle, FlaskConical, GitPullRequest, ExternalLink, Hash, Layers, SearchCode, RotateCcw } from "lucide-react";
 
 const AGENT_OPTIONS: { value: AgentName; label: string; color: string }[] = [
   { value: "claude-code", label: "Claude Code", color: "bg-orange-100 text-orange-700" },
@@ -184,7 +184,7 @@ function StepsView({ steps, isRunning, scrollRef }: { steps: Step[]; isRunning: 
 
 // ── Run card ──────────────────────────────────────────────────────────────────
 
-function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: string) => void }) {
+function RunCard({ run, onApprove, onResume }: { run: AgentRun; onApprove?: (comment: string) => void; onResume?: () => void }) {
   const isRunning = run.status === "RUNNING";
   const isPlan = run.phase === "plan";
   const isReview = run.phase === "review";
@@ -231,7 +231,19 @@ function RunCard({ run, onApprove }: { run: AgentRun; onApprove?: (comment: stri
         <span className="text-xs text-zinc-400 ml-auto">{timeAgo(run.createdAt)}</span>
       </div>
 
-      {run.error && <div className="px-4 pb-2.5 text-xs text-red-600">{run.error}</div>}
+      {run.error && (
+        <div className="px-4 pb-1 flex items-center gap-3">
+          <span className="text-xs text-red-600 flex-1">{run.error}</span>
+          {run.status === "FAILED" && !isPlan && run.sessionId && onResume && (
+            <button
+              onClick={onResume}
+              className="flex items-center gap-1 text-xs px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg font-medium transition-colors shrink-0"
+            >
+              <RotateCcw size={11} /> Resume
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Plan — live step trace while running, final proposal when done */}
       {isPlan && (steps.length > 0 || isRunning) && (
@@ -681,6 +693,7 @@ function PrPanel({ task }: { task: AgentTask }) {
 function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentTask; onClose: () => void; onRefresh: () => void; onTaskUpdated: (t: AgentTask) => void }) {
   const [polling, setPolling] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [resuming, setResuming] = useState<string | null>(null); // runId being resumed
 
   useEffect(() => {
     if (task.status !== "RUNNING" && task.status !== "PENDING") return;
@@ -698,6 +711,18 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
       alert(err instanceof Error ? err.message : "Failed to approve");
     } finally {
       setApproving(false);
+    }
+  };
+
+  const handleResume = async (runId: string) => {
+    setResuming(runId);
+    try {
+      const { task: updated } = await api.resumeAgentRun(task.id, runId);
+      onTaskUpdated(updated);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to resume run");
+    } finally {
+      setResuming(null);
     }
   };
 
@@ -769,6 +794,7 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
               key={run.id}
               run={run}
               onApprove={!approving ? handleApprove : undefined}
+              onResume={resuming === null && run.status === "FAILED" && run.sessionId ? () => handleResume(run.id) : undefined}
             />
           ))
           )}

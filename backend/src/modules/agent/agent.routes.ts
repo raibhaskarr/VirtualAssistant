@@ -4,7 +4,7 @@ import os from "node:os";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { requireAuth } from "../../middleware/requireAuth";
-import { createAgentTask, approveAgentTask, getAgentTask, listAgentTasksForTicket, listAgentTasks, createPrForTask, listRepoCollaborators, SUPPORTED_AGENTS } from "./agent.service";
+import { createAgentTask, approveAgentTask, getAgentTask, listAgentTasksForTicket, listAgentTasks, createPrForTask, listRepoCollaborators, resumeAgentRun, SUPPORTED_AGENTS } from "./agent.service";
 
 export const agentRouter = Router();
 
@@ -100,6 +100,16 @@ agentRouter.post("/agent/tasks/:id/approve", async (req: Request, res: Response,
   try {
     const comment = typeof req.body?.comment === "string" ? req.body.comment.trim() : undefined;
     const task = await approveAgentTask(req.params.id, req.user!.id, comment || undefined);
+    res.json({ task });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Resume a FAILED implement run using its saved claude session_id
+agentRouter.post("/agent/tasks/:taskId/runs/:runId/resume", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { task } = await resumeAgentRun(req.params.taskId, req.params.runId, req.user!.id);
     res.json({ task });
   } catch (err) {
     next(err);

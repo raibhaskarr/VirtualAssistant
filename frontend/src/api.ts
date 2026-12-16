@@ -187,6 +187,8 @@ export interface AgentRun {
   durationMs: number | null;
   changedFiles: { path: string; status: string; oldPath?: string }[];
   error: string | null;
+  sessionId: string | null;
+  branchName: string | null;
   createdAt: string;
   completedAt: string | null;
 }
@@ -245,6 +247,9 @@ export const api = {
     }),
 
   listAgentTasks: () => request<{ tasks: AgentTask[] }>("/agent/tasks"),
+
+  resumeAgentRun: (taskId: string, runId: string) =>
+    request<{ task: AgentTask }>(`/agent/tasks/${taskId}/runs/${runId}/resume`, { method: "POST" }),
 
   getAgentTask: (id: string) => request<{ task: AgentTask }>(`/agent/tasks/${id}`),
 
