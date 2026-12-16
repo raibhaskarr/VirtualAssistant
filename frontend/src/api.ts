@@ -190,6 +190,7 @@ export interface AgentRun {
   sessionId: string | null;
   branchName: string | null;
   prUrl: string | null;
+  userMessage: string | null;
   createdAt: string;
   completedAt: string | null;
 }
@@ -251,6 +252,12 @@ export const api = {
 
   resumeAgentRun: (taskId: string, runId: string) =>
     request<{ task: AgentTask }>(`/agent/tasks/${taskId}/runs/${runId}/resume`, { method: "POST" }),
+
+  sendAgentMessage: (taskId: string, message: string) =>
+    request<{ task: AgentTask }>(`/agent/tasks/${taskId}/message`, {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    }),
 
   getAgentTask: (id: string) => request<{ task: AgentTask }>(`/agent/tasks/${id}`),
 

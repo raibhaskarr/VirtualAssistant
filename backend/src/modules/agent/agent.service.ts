@@ -284,7 +284,21 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
 
   try {
     const localRepoPath = await ensureRepo(task.repoPath);
-    // Delete the local branch if it already exists from a prior run so git worktree add doesn't fail.
+    // If the branch is currently checked out in an existing worktree, remove that worktree first.
+    // `git branch -D` refuses to delete a branch that's checked out in any worktree,
+    // and `git worktree add` refuses to reuse a branch name, so we must clear both.
+    const { stdout: wtList } = await execAsync(`git -C "${localRepoPath}" worktree list --porcelain`).catch(() => ({ stdout: "" }));
+    const staleWorktreePath = wtList
+      .split("\n\n")
+      .find((block) => block.includes(`branch refs/heads/${branchName}`))
+      ?.split("\n")
+      .find((line) => line.startsWith("worktree "))
+      ?.replace("worktree ", "")
+      .trim();
+    if (staleWorktreePath) {
+      await execAsync(`git -C "${localRepoPath}" worktree remove --force "${staleWorktreePath}"`).catch(() => {});
+      logger.info({ branchName, staleWorktreePath }, "removed stale worktree before branch delete");
+    }
     await execAsync(`git -C "${localRepoPath}" branch -D "${branchName}"`).catch(() => {});
     await createWorktree({ repoPath: localRepoPath, worktreePath, branch: branchName });
     worktreeCreated = true;
@@ -410,6 +424,7 @@ async function executeResumeRun(
   newRun: AgentRun,
   branchName: string,
   sessionId: string,
+  userMessage?: string,
 ): Promise<void> {
   await prisma.agentRun.update({ where: { id: newRun.id }, data: { status: "RUNNING", branchName } });
 
@@ -445,7 +460,12 @@ async function executeResumeRun(
 
     const spawn = await spawnCli({
       binary: claudeBinary,
-      args: ["--resume", sessionId, "--output-format", "stream-json", "--verbose"],
+      args: [
+        "--resume", sessionId,
+        "--output-format", "stream-json",
+        "--verbose",
+        ...(userMessage ? ["-p", userMessage] : []),
+      ],
       cwd: worktreePath,
       env: spawnEnv,
       timeoutMs: 2 * 60 * 60 * 1000,
@@ -537,7 +557,9 @@ export async function resumeAgentRun(taskId: string, runId: string, userId: stri
 
   const originalRun = task.runs.find((r) => r.id === runId);
   if (!originalRun) throw Object.assign(new Error("Run not found"), { statusCode: 404 });
-  if (originalRun.status !== "FAILED") throw Object.assign(new Error("Only FAILED runs can be resumed"), { statusCode: 400 });
+  if (originalRun.status !== "FAILED" && originalRun.status !== "SUCCEEDED") {
+    throw Object.assign(new Error("Only FAILED or SUCCEEDED runs can be resumed"), { statusCode: 400 });
+  }
 
   const { sessionId, branchName } = originalRun as typeof originalRun & { sessionId?: string; branchName?: string };
   if (!sessionId) throw Object.assign(new Error("No session ID on this run — it cannot be resumed (session was not captured)"), { statusCode: 400 });
@@ -554,6 +576,60 @@ export async function resumeAgentRun(taskId: string, runId: string, userId: stri
   const updated = await prisma.agentTask.findFirst({
     where: { id: taskId },
     include: { runs: { orderBy: { createdAt: "asc" } }, subTasks: { include: { runs: { orderBy: { createdAt: "asc" } } } } },
+  });
+  return { task: updated! };
+}
+
+export async function sendAgentMessage(
+  taskId: string,
+  userId: string,
+  message: string,
+): Promise<{ task: AgentTask & { runs: AgentRun[] } }> {
+  const task = await prisma.agentTask.findFirst({
+    where: { id: taskId, userId },
+    include: { runs: { orderBy: { createdAt: "asc" } } },
+  });
+  if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
+
+  // Find the most recent run with a sessionId to continue from
+  const lastWithSession = [...task.runs].reverse().find((r) => r.sessionId);
+  if (!lastWithSession) {
+    throw Object.assign(
+      new Error("No session to continue — run the agent first or the session was not captured"),
+      { statusCode: 400 }
+    );
+  }
+
+  const { sessionId, branchName, agent, phase } = lastWithSession as typeof lastWithSession & {
+    sessionId: string; branchName?: string; agent: string; phase: string;
+  };
+
+  const newRun = await prisma.agentRun.create({
+    data: {
+      taskId: task.id,
+      agent,
+      phase: phase ?? "implement",
+      status: "PENDING",
+      userMessage: message,
+    } as never,
+  });
+
+  await prisma.agentTask.update({ where: { id: task.id }, data: { status: "RUNNING" } });
+
+  void executeResumeRun(
+    task,
+    newRun,
+    branchName ?? `va-${task.id.slice(0, 8)}-${agent}`,
+    sessionId,
+    message,
+  );
+
+  const updated = await prisma.agentTask.findFirst({
+    where: { id: taskId },
+    include: {
+      runs: { orderBy: { createdAt: "asc" } },
+      subTasks: { include: { runs: { orderBy: { createdAt: "asc" } } } },
+    },
   });
   return { task: updated! };
 }

@@ -113,6 +113,7 @@ model AgentRun {
   sessionId    String?        // claude session_id — allows resuming a timed-out run
   branchName   String?        // git branch used; kept after failure so resume can re-use it
   prUrl        String?        // GitHub PR URL auto-created after a successful implement run
+  userMessage  String?        // user's message that triggered this run (conversation turns)
   createdAt    DateTime       @default(now())
   completedAt  DateTime?
 

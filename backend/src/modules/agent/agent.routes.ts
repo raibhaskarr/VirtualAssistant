@@ -4,7 +4,7 @@ import os from "node:os";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { requireAuth } from "../../middleware/requireAuth";
-import { createAgentTask, approveAgentTask, getAgentTask, listAgentTasksForTicket, listAgentTasks, createPrForTask, listRepoCollaborators, resumeAgentRun, SUPPORTED_AGENTS } from "./agent.service";
+import { createAgentTask, approveAgentTask, getAgentTask, listAgentTasksForTicket, listAgentTasks, createPrForTask, listRepoCollaborators, resumeAgentRun, sendAgentMessage, SUPPORTED_AGENTS } from "./agent.service";
 
 export const agentRouter = Router();
 
@@ -100,6 +100,18 @@ agentRouter.post("/agent/tasks/:id/approve", async (req: Request, res: Response,
   try {
     const comment = typeof req.body?.comment === "string" ? req.body.comment.trim() : undefined;
     const task = await approveAgentTask(req.params.id, req.user!.id, comment || undefined);
+    res.json({ task });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Send a message to continue the conversation with the agent
+agentRouter.post("/agent/tasks/:id/message", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+    if (!message) return res.status(400).json({ error: "message is required." });
+    const { task } = await sendAgentMessage(req.params.id, req.user!.id, message);
     res.json({ task });
   } catch (err) {
     next(err);

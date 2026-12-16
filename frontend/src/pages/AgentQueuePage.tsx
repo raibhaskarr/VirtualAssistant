@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { api, type AgentTask, type AgentRun, type AgentName } from "../api";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, CheckCircle, FlaskConical, GitPullRequest, ExternalLink, Hash, Layers, SearchCode, RotateCcw } from "lucide-react";
+import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, CheckCircle, GitPullRequest, ExternalLink, Hash, Layers, RotateCcw, Send, Code2, Wrench } from "lucide-react";
 
 const AGENT_OPTIONS: { value: AgentName; label: string; color: string }[] = [
   { value: "claude-code", label: "Claude Code", color: "bg-orange-100 text-orange-700" },
@@ -44,7 +44,7 @@ function AgentBadge({ agent }: { agent: AgentName }) {
   );
 }
 
-// ── NDJSON step parsing ───────────────────────────────────────────────────────
+// ── NDJSON parsing ────────────────────────────────────────────────────────────
 
 type Step =
   | { kind: "text"; text: string }
@@ -89,7 +89,6 @@ function parseClaudeOutput(stdout: string): { result: string | null; steps: Step
   for (const line of lines) {
     try {
       const ev = JSON.parse(line) as { type: string; result?: string; message?: { content?: ContentBlock[] } };
-
       if (ev.type === "result" && ev.result) {
         result = ev.result;
       } else if (ev.type === "assistant" && ev.message?.content) {
@@ -98,33 +97,23 @@ function parseClaudeOutput(stdout: string): { result: string | null; steps: Step
             steps.push({ kind: "text", text: block.text.trim() });
           } else if (block.type === "tool_use" && block.name && block.id) {
             const input = block.input ?? {};
-            steps.push({
-              kind: "tool_call",
-              toolName: block.name,
-              primary: toolPrimary(block.name, input),
-              secondary: toolSecondary(block.name, input),
-              toolUseId: block.id,
-            });
+            steps.push({ kind: "tool_call", toolName: block.name, primary: toolPrimary(block.name, input), secondary: toolSecondary(block.name, input), toolUseId: block.id });
           }
-          // 'thinking' blocks are skipped intentionally
         }
       } else if (ev.type === "user" && ev.message?.content) {
         for (const block of ev.message.content) {
           if (block.type === "tool_result" && block.tool_use_id) {
             const raw = block.content;
-            const output = typeof raw === "string" ? raw
-              : Array.isArray(raw) ? raw.map((c) => c.text ?? "").join("") : "";
+            const output = typeof raw === "string" ? raw : Array.isArray(raw) ? raw.map((c) => c.text ?? "").join("") : "";
             if (output.trim()) steps.push({ kind: "tool_result", output, toolUseId: block.tool_use_id });
           }
         }
       }
-    } catch { /* skip partial / unparseable lines */ }
+    } catch { /* skip */ }
   }
 
   return { result, steps, raw: stdout };
 }
-
-// ── Step renderer ─────────────────────────────────────────────────────────────
 
 const TOOL_STYLE: Record<string, { label: string; cls: string }> = {
   Bash:       { label: "$",      cls: "text-emerald-400" },
@@ -144,12 +133,11 @@ function StepRow({ step }: { step: Step }) {
   }
   if (step.kind === "tool_call") {
     const s = TOOL_STYLE[step.toolName] ?? { label: step.toolName, cls: "text-zinc-400" };
-    const isBash = step.toolName === "Bash";
     return (
       <div className="font-mono text-xs space-y-0.5">
         <div className="flex items-start gap-2">
           <span className={cn("shrink-0 font-bold w-10 text-right", s.cls)}>{s.label}</span>
-          <span className={cn("break-all", isBash ? "text-zinc-100" : "text-zinc-300")}>{step.primary}</span>
+          <span className={cn("break-all", step.toolName === "Bash" ? "text-zinc-100" : "text-zinc-300")}>{step.primary}</span>
         </div>
         {step.secondary && <div className="text-zinc-500 pl-12">{step.secondary}</div>}
       </div>
@@ -157,8 +145,8 @@ function StepRow({ step }: { step: Step }) {
   }
   if (step.kind === "tool_result") {
     const lines = step.output.trimEnd().split("\n");
-    const preview = lines.slice(0, 8).join("\n");
-    const extra = lines.length - 8;
+    const preview = lines.slice(0, 6).join("\n");
+    const extra = lines.length - 6;
     return (
       <div className="font-mono text-xs text-zinc-400 pl-12 border-l-2 border-zinc-700 whitespace-pre-wrap leading-relaxed">
         {preview}
@@ -170,198 +158,223 @@ function StepRow({ step }: { step: Step }) {
 }
 
 function StepsView({ steps, isRunning, scrollRef }: { steps: Step[]; isRunning: boolean; scrollRef?: React.RefObject<HTMLDivElement> }) {
-  const displaySteps = steps.filter((s) => s.kind !== "result");
-  if (displaySteps.length === 0 && !isRunning) return null;
+  const display = steps.filter((s) => s.kind !== "result");
+  if (display.length === 0 && !isRunning) return null;
   return (
-    <div ref={scrollRef} className="bg-zinc-900 rounded-lg p-3 overflow-y-auto max-h-80 space-y-1.5">
-      {displaySteps.length === 0
+    <div ref={scrollRef} className="bg-zinc-900 rounded-lg p-3 overflow-y-auto max-h-72 space-y-1.5">
+      {display.length === 0
         ? <span className="font-mono text-xs text-zinc-500 italic">Starting<span className="animate-pulse">…</span></span>
-        : displaySteps.map((step, i) => <StepRow key={i} step={step} />)}
-      {isRunning && displaySteps.length > 0 && <span className="font-mono text-xs text-blue-400 animate-pulse">▊</span>}
+        : display.map((step, i) => <StepRow key={i} step={step} />)}
+      {isRunning && display.length > 0 && <span className="font-mono text-xs text-blue-400 animate-pulse">▊</span>}
     </div>
   );
 }
 
-// ── Run card ──────────────────────────────────────────────────────────────────
+// ── Changed files ─────────────────────────────────────────────────────────────
 
-function RunCard({ run, onApprove, onResume }: { run: AgentRun; onApprove?: (comment: string) => void; onResume?: () => void }) {
-  const isRunning = run.status === "RUNNING";
-  const isPlan = run.phase === "plan";
-  const isReview = run.phase === "review";
-  const isPlanDone = isPlan && run.status === "SUCCEEDED";
-  const [logsOpen, setLogsOpen] = useState(isRunning || isPlanDone);
-  const [traceOpen, setTraceOpen] = useState(false);
-  const [rawOpen, setRawOpen] = useState(false);
-  const [filesOpen, setFilesOpen] = useState(false);
-  const [approvalComment, setApprovalComment] = useState("");
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const durationSec = run.durationMs != null ? (run.durationMs / 1000).toFixed(1) : null;
-  const { result: planResult, steps, raw } = parseClaudeOutput(run.stdout);
-  const hasOutput = !!(run.stdout || run.stderr);
+function ChangedFiles({ files }: { files: AgentRun["changedFiles"] }) {
+  const [open, setOpen] = useState(false);
+  if (files.length === 0) return null;
+  return (
+    <div className="border border-zinc-200 rounded-lg overflow-hidden text-xs">
+      <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-2 w-full px-3 py-2 text-zinc-500 hover:bg-zinc-50 transition-colors">
+        <FileCode size={12} />
+        {files.length} changed {files.length === 1 ? "file" : "files"}
+        {open ? <ChevronUp size={11} className="ml-auto" /> : <ChevronDown size={11} className="ml-auto" />}
+      </button>
+      {open && (
+        <div className="border-t border-zinc-100 px-3 py-2 space-y-1">
+          {files.map((f, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <span className={cn("px-1.5 py-0.5 rounded font-mono",
+                f.status === "added" ? "bg-emerald-50 text-emerald-700" :
+                f.status === "deleted" ? "bg-red-50 text-red-700" : "bg-zinc-100 text-zinc-600"
+              )}>{f.status[0].toUpperCase()}</span>
+              <code className="text-zinc-700">{f.path}</code>
+              {f.oldPath && <span className="text-zinc-400">(was {f.oldPath})</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── PR pill ───────────────────────────────────────────────────────────────────
+
+function PrPill({ url }: { url: string }) {
+  return (
+    <a href={url} target="_blank" rel="noreferrer"
+      className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-full transition-colors font-medium">
+      <GitPullRequest size={12} /> {url.replace("https://github.com/", "github.com/")} <ExternalLink size={10} />
+    </a>
+  );
+}
+
+// ── PR creation panel ─────────────────────────────────────────────────────────
+
+function PrPanel({ task }: { task: AgentTask }) {
+  const implementRun = [...task.runs].reverse().find((r) => r.phase === "implement" && r.status === "SUCCEEDED");
+  const existingPrUrl = implementRun?.prUrl;
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ title: task.title, body: "", baseBranch: "develop" });
+  const [selectedReviewers, setSelectedReviewers] = useState<string[]>([]);
+  const [collaborators, setCollaborators] = useState<{ login: string; avatarUrl: string }[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [prUrl, setPrUrl] = useState<string | null>(existingPrUrl ?? null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    if (isRunning && logsOpen && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    if (open && implementRun) {
+      api.listTaskCollaborators(task.id).then(({ collaborators: c }) => setCollaborators(c)).catch(() => {});
     }
-  }, [run.stdout, isRunning, logsOpen]);
+  }, [open, task.id, implementRun]);
 
-  useEffect(() => {
-    if (isRunning || isPlanDone) setLogsOpen(true);
-  }, [isRunning, isPlanDone]);
+  if (!implementRun) return null;
+  if (prUrl) return <PrPill url={prUrl} />;
+
+  const inp = "w-full border border-zinc-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300";
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true); setError("");
+    try {
+      const { prUrl: url } = await api.createAgentTaskPr(task.id, { title: form.title.trim(), body: form.body.trim() || undefined, baseBranch: form.baseBranch.trim(), reviewers: selectedReviewers });
+      setPrUrl(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create PR.");
+    } finally { setSubmitting(false); }
+  };
 
   return (
-    <div className={cn("border rounded-lg bg-white overflow-hidden", isPlan ? "border-indigo-200" : isReview ? "border-purple-200" : "border-zinc-200")}>
-      <div className="flex items-center gap-3 px-4 py-2.5">
-        <AgentBadge agent={run.agent} />
-        {isPlan ? (
-          <span className="flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600">
-            <FlaskConical size={10} /> Plan
-          </span>
-        ) : isReview ? (
-          <span className="flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-purple-50 text-purple-600">
-            <SearchCode size={10} /> Code Review
-          </span>
-        ) : (
-          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600">Implement</span>
-        )}
-        <StatusBadge status={run.status} />
-        {isRunning && <RefreshCw size={11} className="text-blue-400 animate-spin" />}
-        {run.exitCode != null && <span className="text-xs text-zinc-400">exit {run.exitCode}</span>}
-        {durationSec && <span className="text-xs text-zinc-400">{durationSec}s</span>}
-        <span className="text-xs text-zinc-400 ml-auto">{timeAgo(run.createdAt)}</span>
-      </div>
-
-      {run.error && (
-        <div className="px-4 pb-1 flex items-center gap-3">
-          <span className="text-xs text-red-600 flex-1">{run.error}</span>
-          {run.status === "FAILED" && !isPlan && run.sessionId && onResume && (
-            <button
-              onClick={onResume}
-              className="flex items-center gap-1 text-xs px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg font-medium transition-colors shrink-0"
-            >
-              <RotateCcw size={11} /> Resume
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Plan — live step trace while running, final proposal when done */}
-      {isPlan && (steps.length > 0 || isRunning) && (
-        <div className="border-t border-indigo-100">
-          <button
-            onClick={() => setLogsOpen((o) => !o)}
-            className="flex items-center gap-2 w-full px-4 py-2 text-xs text-indigo-600 hover:bg-indigo-50 transition-colors font-medium"
-          >
-            <FlaskConical size={12} />
-            {isRunning ? "Analysing…" : "Proposal"}
-            {logsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-          </button>
-          {logsOpen && (
-            <div className="px-4 pb-3 space-y-2">
-              {/* While running: show live step trace */}
-              {isRunning && (
-                <StepsView steps={steps} isRunning={isRunning} scrollRef={scrollRef} />
-              )}
-              {/* When done: show prose proposal */}
-              {!isRunning && planResult && (
-                <div className="text-sm text-zinc-700 leading-relaxed whitespace-pre-wrap bg-indigo-50 rounded-lg p-3 max-h-96 overflow-y-auto">
-                  {planResult}
-                </div>
-              )}
-              {!isRunning && !planResult && (
-                <span className="text-xs text-zinc-400 italic">No proposal returned.</span>
-              )}
-              {/* Approve section */}
-              {isPlanDone && onApprove && (
-                <div className="space-y-2 pt-1">
-                  <textarea
-                    className="w-full border border-zinc-200 rounded-lg px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white"
-                    rows={3}
-                    placeholder="Answer Claude's question or add feedback before implementing (optional)…"
-                    value={approvalComment}
-                    onChange={(e) => setApprovalComment(e.target.value)}
-                  />
-                  <button
-                    onClick={() => onApprove(approvalComment)}
-                    className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium transition-colors"
-                  >
-                    <CheckCircle size={12} /> Approve & Implement
-                  </button>
-                </div>
-              )}
-              {/* Show trace toggle (when done) */}
-              {!isRunning && steps.filter(s => s.kind !== "result").length > 0 && (
-                <button onClick={() => setTraceOpen((o) => !o)} className="text-xs text-zinc-400 hover:text-zinc-600 flex items-center gap-1">
-                  <Terminal size={10} /> {traceOpen ? "Hide" : "Show"} step trace
+    <div className="border border-zinc-200 rounded-lg overflow-hidden text-xs">
+      <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-2 w-full px-3 py-2 text-zinc-600 hover:bg-zinc-50 transition-colors font-medium">
+        <GitPullRequest size={12} className="text-indigo-500" /> Create Pull Request
+        {open ? <ChevronUp size={11} className="ml-auto" /> : <ChevronDown size={11} className="ml-auto" />}
+      </button>
+      {open && (
+        <form onSubmit={handleCreate} className="border-t border-zinc-100 px-3 py-3 space-y-2 bg-zinc-50">
+          <input className={inp} value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} placeholder="PR title" required />
+          <textarea className={cn(inp, "resize-none")} rows={2} placeholder="Description (optional)…" value={form.body} onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))} />
+          <input className={inp} value={form.baseBranch} onChange={(e) => setForm((f) => ({ ...f, baseBranch: e.target.value }))} placeholder="Base branch" required />
+          {collaborators.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {collaborators.map((c) => (
+                <button key={c.login} type="button" onClick={() => setSelectedReviewers((p) => p.includes(c.login) ? p.filter((r) => r !== c.login) : [...p, c.login])}
+                  className={cn("flex items-center gap-1 px-2 py-0.5 rounded-full border transition-colors", selectedReviewers.includes(c.login) ? "bg-indigo-600 text-white border-indigo-600" : "border-zinc-200 text-zinc-600 hover:border-zinc-400 bg-white")}>
+                  <img src={c.avatarUrl} alt={c.login} className="w-3.5 h-3.5 rounded-full" />{c.login}
                 </button>
-              )}
-              {traceOpen && !isRunning && (
-                <StepsView steps={steps} isRunning={false} />
-              )}
-              {/* Raw JSON toggle */}
-              {planResult && (
-                <button onClick={() => setRawOpen((o) => !o)} className="text-xs text-zinc-400 hover:text-zinc-600">
-                  {rawOpen ? "Hide" : "Show"} raw JSON
-                </button>
-              )}
-              {rawOpen && (
-                <pre className="text-xs font-mono bg-zinc-900 text-zinc-300 rounded-lg p-3 overflow-auto max-h-48 whitespace-pre-wrap">
-                  {raw}
-                </pre>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Implement / review — step-by-step trace */}
-      {!isPlan && (hasOutput || isRunning) && (
-        <div className="border-t border-zinc-100">
-          <button
-            onClick={() => setLogsOpen((o) => !o)}
-            className="flex items-center gap-2 w-full px-4 py-2 text-xs text-zinc-500 hover:bg-zinc-50 transition-colors"
-          >
-            <Terminal size={12} />
-            {isRunning ? <span className="text-blue-500 font-medium">Live output</span> : "Steps"}
-            {logsOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-          </button>
-          {logsOpen && (
-            <div className="px-4 pb-3 space-y-2">
-              <StepsView steps={steps} isRunning={isRunning} scrollRef={isRunning ? scrollRef : undefined} />
-              {run.stderr && (
-                <pre className="text-xs font-mono bg-red-950 text-red-300 rounded-lg p-2 overflow-auto max-h-32 whitespace-pre-wrap">
-                  {run.stderr.slice(0, 2000)}
-                </pre>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Changed files */}
-      {run.changedFiles.length > 0 && (
-        <div className="border-t border-zinc-100">
-          <button onClick={() => setFilesOpen((o) => !o)} className="flex items-center gap-2 w-full px-4 py-2 text-xs text-zinc-500 hover:bg-zinc-50 transition-colors">
-            <FileCode size={12} />
-            {run.changedFiles.length} changed {run.changedFiles.length === 1 ? "file" : "files"}
-            {filesOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-          </button>
-          {filesOpen && (
-            <div className="px-4 pb-3 space-y-1">
-              {run.changedFiles.map((f, i) => (
-                <div key={i} className="flex items-center gap-2 text-xs">
-                  <span className={cn("px-1.5 py-0.5 rounded font-mono text-xs",
-                    f.status === "added" ? "bg-emerald-50 text-emerald-700" :
-                    f.status === "deleted" ? "bg-red-50 text-red-700" : "bg-zinc-100 text-zinc-600"
-                  )}>{f.status[0].toUpperCase()}</span>
-                  <code className="text-zinc-700">{f.path}</code>
-                  {f.oldPath && <span className="text-zinc-400">(was {f.oldPath})</span>}
-                </div>
               ))}
             </div>
           )}
-        </div>
+          {error && <p className="text-red-600">{error}</p>}
+          <button type="submit" disabled={submitting || !form.title.trim()} className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-lg font-medium transition-colors">
+            <GitPullRequest size={11} /> {submitting ? "Creating…" : "Create PR"}
+          </button>
+        </form>
       )}
+    </div>
+  );
+}
+
+// ── Conversation turn (agent response) ────────────────────────────────────────
+
+function AgentTurn({ run, task, onResume }: { run: AgentRun; task: AgentTask; onResume?: () => void }) {
+  const isRunning = run.status === "RUNNING" || run.status === "PENDING";
+  const isReview = run.phase === "review";
+  const { result, steps } = parseClaudeOutput(run.stdout);
+  const [traceOpen, setTraceOpen] = useState(isRunning);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const durationSec = run.durationMs != null ? (run.durationMs / 1000).toFixed(1) : null;
+
+  useEffect(() => {
+    if (isRunning) setTraceOpen(true);
+  }, [isRunning]);
+
+  useEffect(() => {
+    if (isRunning && traceOpen && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [run.stdout, isRunning, traceOpen]);
+
+  return (
+    <div className="flex gap-3">
+      {/* Avatar */}
+      <div className={cn("w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5", isReview ? "bg-purple-100" : "bg-indigo-100")}>
+        <Bot size={14} className={isReview ? "text-purple-600" : "text-indigo-600"} />
+      </div>
+
+      <div className="flex-1 min-w-0 space-y-2">
+        {/* Header */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <AgentBadge agent={run.agent as AgentName} />
+          <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", isReview ? "bg-purple-50 text-purple-600" : "bg-zinc-100 text-zinc-600")}>
+            {isReview ? "Code Review" : "Implement"}
+          </span>
+          <StatusBadge status={run.status} />
+          {isRunning && <RefreshCw size={11} className="text-blue-400 animate-spin" />}
+          {durationSec && <span className="text-xs text-zinc-400">{durationSec}s</span>}
+          <span className="text-xs text-zinc-400 ml-auto">{timeAgo(run.createdAt)}</span>
+        </div>
+
+        {/* Error */}
+        {run.error && (
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-red-600 flex-1">{run.error}</span>
+            {run.status === "FAILED" && run.sessionId && onResume && (
+              <button onClick={onResume} className="flex items-center gap-1 text-xs px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg font-medium transition-colors shrink-0">
+                <RotateCcw size={11} /> Resume
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Result text — the agent's "message" */}
+        {result && (
+          <div className="bg-white border border-zinc-200 rounded-xl px-4 py-3 text-sm text-zinc-800 leading-relaxed whitespace-pre-wrap">
+            {result}
+          </div>
+        )}
+
+        {/* Live step trace while running (always visible), or toggle when done */}
+        {(steps.filter(s => s.kind !== "result").length > 0 || isRunning) && (
+          <div>
+            {!isRunning && (
+              <button onClick={() => setTraceOpen((o) => !o)} className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-600 mb-1.5">
+                <Terminal size={11} /> {traceOpen ? "Hide" : "Show"} steps
+                {traceOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+              </button>
+            )}
+            {(traceOpen || isRunning) && (
+              <StepsView steps={steps} isRunning={isRunning} scrollRef={isRunning ? scrollRef : undefined} />
+            )}
+          </div>
+        )}
+
+        {/* Changed files */}
+        {run.changedFiles.length > 0 && <ChangedFiles files={run.changedFiles} />}
+
+        {/* PR */}
+        {run.prUrl && <PrPill url={run.prUrl} />}
+
+        {/* Manual PR creation (last succeeded implement run on the task) */}
+        {run.status === "SUCCEEDED" && run.phase === "implement" && !run.prUrl && (
+          <PrPanel task={task} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── User message bubble ───────────────────────────────────────────────────────
+
+function UserTurn({ text, isFirst }: { text: string; isFirst?: boolean }) {
+  return (
+    <div className="flex justify-end">
+      <div className="max-w-[85%] bg-indigo-600 text-white rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap">
+        {text}
+        {isFirst && <span className="block text-xs text-indigo-200 mt-1 opacity-75">Initial prompt</span>}
+      </div>
     </div>
   );
 }
@@ -380,13 +393,7 @@ function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: bool
   const hasSubTasks = task.subTasks && task.subTasks.length > 0;
 
   return (
-    <button
-      onClick={onClick}
-      className={cn(
-        "w-full text-left px-4 py-3 border-b border-zinc-100 hover:bg-zinc-50 transition-colors",
-        selected && "bg-indigo-50 border-l-2 border-l-indigo-500"
-      )}
-    >
+    <button onClick={onClick} className={cn("w-full text-left px-4 py-3 border-b border-zinc-100 hover:bg-zinc-50 transition-colors", selected && "bg-indigo-50 border-l-2 border-l-indigo-500")}>
       <div className="flex items-start gap-2 mb-1.5">
         <Bot size={14} className={cn("shrink-0 mt-0.5", isRunning ? "text-blue-500 animate-pulse" : "text-zinc-400")} />
         <div className="flex-1 min-w-0">
@@ -408,16 +415,11 @@ function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: bool
         </div>
         <StatusBadge status={task.status} />
       </div>
-      {/* Sub-tasks mini list */}
       {hasSubTasks && (
         <div className="pl-5 mt-1.5 space-y-0.5">
           {task.subTasks!.map((sub) => (
             <div key={sub.id} className="flex items-center gap-1.5 text-xs text-zinc-500">
-              <span className={cn("w-1.5 h-1.5 rounded-full shrink-0",
-                sub.status === "DONE" ? "bg-emerald-500" :
-                sub.status === "RUNNING" ? "bg-blue-500" :
-                sub.status === "FAILED" ? "bg-red-500" : "bg-zinc-300"
-              )} />
+              <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", sub.status === "DONE" ? "bg-emerald-500" : sub.status === "RUNNING" ? "bg-blue-500" : sub.status === "FAILED" ? "bg-red-500" : "bg-zinc-300")} />
               <span className="font-mono text-zinc-400">{taskLabel(sub)}</span>
               <span className="truncate">{sub.repoPath ? sub.repoPath.split("/").pop() : sub.title}</span>
             </div>
@@ -425,7 +427,7 @@ function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: bool
         </div>
       )}
       <div className="flex items-center gap-2 pl-5 mt-1">
-        {latestRun && <AgentBadge agent={latestRun.agent} />}
+        {latestRun && <AgentBadge agent={latestRun.agent as AgentName} />}
         <span className="text-xs text-zinc-400 ml-auto">{timeAgo(task.createdAt)}</span>
       </div>
     </button>
@@ -434,8 +436,10 @@ function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: bool
 
 // ── Create form ───────────────────────────────────────────────────────────────
 
+type Mode = "implement" | "review";
+
 function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void; onClose: () => void }) {
-  const [form, setForm] = useState({ title: "", description: "", repoPath: "", agents: ["claude-code"] as AgentName[] });
+  const [form, setForm] = useState({ title: "", description: "", repoPath: "", agents: ["claude-code"] as AgentName[], mode: "implement" as Mode });
   const [repos, setRepos] = useState<{ name: string; path: string; remoteUrl: string | null }[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -451,29 +455,23 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim() || form.agents.length === 0) return;
-    setSubmitting(true);
-    setError("");
+    setSubmitting(true); setError("");
     try {
       const { task } = await api.createAgentTask({
         title: form.title.trim(),
         description: form.description.trim(),
         repoPath: form.repoPath.trim(),
         agents: form.agents,
-        phase: "plan",
+        phase: form.mode,
       });
       onCreated(task);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create task.");
-    } finally {
-      setSubmitting(false);
-    }
+    } finally { setSubmitting(false); }
   };
 
   const toggleAgent = (agent: AgentName) => {
-    setForm((f) => ({
-      ...f,
-      agents: f.agents.includes(agent) ? f.agents.filter((a) => a !== agent) : [...f.agents, agent],
-    }));
+    setForm((f) => ({ ...f, agents: f.agents.includes(agent) ? f.agents.filter((a) => a !== agent) : [...f.agents, agent] }));
   };
 
   const inp = "w-full border border-zinc-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300 text-zinc-800";
@@ -484,12 +482,41 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
         <h2 className="font-semibold text-zinc-900">New agent task</h2>
         <button type="button" onClick={onClose} className="text-zinc-400 hover:text-zinc-600"><X size={16} /></button>
       </div>
+
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        {/* Mode picker */}
+        <div>
+          <label className="block text-xs font-medium text-zinc-500 mb-2">Mode</label>
+          <div className="grid grid-cols-2 gap-2">
+            {([
+              { value: "implement" as Mode, label: "Implement", icon: Wrench, desc: "Agent reads and edits code" },
+              { value: "review" as Mode, label: "Code Review", icon: Code2, desc: "Agent reviews, read-only" },
+            ] as const).map(({ value, label, icon: Icon, desc }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setForm((f) => ({ ...f, mode: value }))}
+                className={cn(
+                  "flex flex-col items-start gap-1 px-3 py-2.5 rounded-lg border text-left transition-colors",
+                  form.mode === value ? "border-indigo-400 bg-indigo-50" : "border-zinc-200 hover:border-zinc-300 bg-white"
+                )}
+              >
+                <div className="flex items-center gap-1.5">
+                  <Icon size={13} className={form.mode === value ? "text-indigo-600" : "text-zinc-400"} />
+                  <span className={cn("text-sm font-medium", form.mode === value ? "text-indigo-700" : "text-zinc-700")}>{label}</span>
+                </div>
+                <span className="text-xs text-zinc-400">{desc}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div>
           <label className="block text-xs font-medium text-zinc-500 mb-1">Task title *</label>
           <input className={inp} placeholder="Fix auth bug in login flow" value={form.title}
             onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} required autoFocus />
         </div>
+
         <div>
           <label className="block text-xs font-medium text-zinc-500 mb-1">Description / instructions</label>
           <textarea className={cn(inp, "resize-none")} rows={5}
@@ -498,23 +525,14 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
             onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
           />
         </div>
+
         <div>
           <label className="block text-xs font-medium text-zinc-500 mb-1">Repository *</label>
-          <input
-            list="aq-repo-suggestions"
-            className={inp}
-            placeholder="https://github.com/org/repo or /local/path"
-            value={form.repoPath}
-            onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))}
-            required
-          />
+          <input list="aq-repo-suggestions" className={inp} placeholder="https://github.com/org/repo or /local/path"
+            value={form.repoPath} onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} required />
           {repos.length > 0 && (
             <datalist id="aq-repo-suggestions">
-              {repos.map((r) => (
-                <option key={r.path} value={r.path}>
-                  {r.name}{r.remoteUrl ? ` — ${r.remoteUrl.replace("https://github.com/", "")}` : ""}
-                </option>
-              ))}
+              {repos.map((r) => <option key={r.path} value={r.path}>{r.name}{r.remoteUrl ? ` — ${r.remoteUrl.replace("https://github.com/", "")}` : ""}</option>)}
             </datalist>
           )}
           {(() => {
@@ -524,195 +542,63 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
               <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-indigo-500 hover:text-indigo-700 mt-1">
                 ↗ {url.replace("https://github.com/", "github.com/")}
               </a>
-            ) : (
-              <p className="text-xs text-zinc-400 mt-1">GitHub URL will be cloned automatically.</p>
-            );
+            ) : <p className="text-xs text-zinc-400 mt-1">GitHub URL will be cloned automatically.</p>;
           })()}
         </div>
+
         <div>
           <label className="block text-xs font-medium text-zinc-500 mb-2">Agents</label>
           <div className="flex flex-wrap gap-2">
             {AGENT_OPTIONS.map(({ value, label, color }) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => toggleAgent(value)}
-                className={cn(
-                  "text-xs px-3 py-1.5 rounded-full border transition-colors font-medium",
-                  form.agents.includes(value)
-                    ? cn("border-transparent", color)
-                    : "border-zinc-200 text-zinc-500 hover:border-zinc-400"
-                )}
-              >
-                {label}
-              </button>
+              <button key={value} type="button" onClick={() => toggleAgent(value)}
+                className={cn("text-xs px-3 py-1.5 rounded-full border transition-colors font-medium",
+                  form.agents.includes(value) ? cn("border-transparent", color) : "border-zinc-200 text-zinc-500 hover:border-zinc-400"
+                )}>{label}</button>
             ))}
           </div>
         </div>
+
         {error && <p className="text-xs text-red-600">{error}</p>}
       </div>
+
       <div className="px-5 py-4 border-t border-zinc-100 flex gap-2">
-        <button
-          type="submit"
-          disabled={submitting || !form.title.trim() || form.agents.length === 0}
-          className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-        >
-          {submitting ? "Queuing…" : "Queue task"}
+        <button type="submit" disabled={submitting || !form.title.trim() || form.agents.length === 0}
+          className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors">
+          {submitting ? "Starting…" : form.mode === "review" ? "Start Code Review" : "Start Implementation"}
         </button>
-        <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg text-sm text-zinc-500 hover:bg-zinc-100 transition-colors">
-          Cancel
-        </button>
+        <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg text-sm text-zinc-500 hover:bg-zinc-100 transition-colors">Cancel</button>
       </div>
     </form>
   );
 }
 
-// ── PR creation panel ─────────────────────────────────────────────────────────
-
-function PrPanel({ task }: { task: AgentTask }) {
-  const implementRun = task.runs.find((r) => r.phase === "implement" && r.status === "SUCCEEDED");
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ title: task.title, body: "", baseBranch: "main" });
-  const [selectedReviewers, setSelectedReviewers] = useState<string[]>([]);
-  const [collaborators, setCollaborators] = useState<{ login: string; avatarUrl: string }[]>([]);
-  const [submitting, setSubmitting] = useState(false);
-  const [prUrl, setPrUrl] = useState<string | null>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (open && implementRun) {
-      api.listTaskCollaborators(task.id).then(({ collaborators: c }) => setCollaborators(c)).catch(() => {});
-    }
-  }, [open, task.id, implementRun]);
-
-  if (!implementRun) return null;
-
-  const inp = "w-full border border-zinc-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300 text-zinc-800";
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setError("");
-    try {
-      const { prUrl: url } = await api.createAgentTaskPr(task.id, {
-        title: form.title.trim(),
-        body: form.body.trim() || undefined,
-        baseBranch: form.baseBranch.trim(),
-        reviewers: selectedReviewers,
-      });
-      setPrUrl(url);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create PR.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const toggleReviewer = (login: string) =>
-    setSelectedReviewers((prev) => prev.includes(login) ? prev.filter((r) => r !== login) : [...prev, login]);
-
-  if (prUrl) {
-    return (
-      <div className="mx-5 my-3 border border-emerald-200 bg-emerald-50 rounded-xl p-4 flex items-center gap-3">
-        <CheckCircle size={16} className="text-emerald-600 shrink-0" />
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium text-emerald-800">PR created</p>
-          <a href={prUrl} target="_blank" rel="noreferrer" className="text-xs text-emerald-700 hover:underline flex items-center gap-1 truncate">
-            {prUrl.replace("https://github.com/", "github.com/")} <ExternalLink size={10} />
-          </a>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="mx-5 my-3 border border-zinc-200 rounded-xl overflow-hidden">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-2 w-full px-4 py-3 text-sm font-medium text-zinc-700 hover:bg-zinc-50 transition-colors"
-      >
-        <GitPullRequest size={14} className="text-indigo-500" />
-        Create Pull Request
-        {open ? <ChevronUp size={14} className="ml-auto" /> : <ChevronDown size={14} className="ml-auto" />}
-      </button>
-      {open && (
-        <form onSubmit={handleCreate} className="border-t border-zinc-100 px-4 py-4 space-y-3 bg-zinc-50">
-          <div>
-            <label className="block text-xs font-medium text-zinc-500 mb-1">PR title *</label>
-            <input className={inp} value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} required />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-zinc-500 mb-1">Description</label>
-            <textarea className={cn(inp, "resize-none")} rows={3} placeholder="Optional PR description…"
-              value={form.body} onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))} />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-zinc-500 mb-1">Base branch *</label>
-            <input className={inp} value={form.baseBranch} onChange={(e) => setForm((f) => ({ ...f, baseBranch: e.target.value }))} placeholder="main" required />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-zinc-500 mb-1">
-              Reviewers {selectedReviewers.length > 0 && <span className="text-indigo-500">({selectedReviewers.length} selected)</span>}
-            </label>
-            {collaborators.length === 0 ? (
-              <p className="text-xs text-zinc-400 italic">Loading collaborators…</p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {collaborators.map((c) => (
-                  <button
-                    key={c.login}
-                    type="button"
-                    onClick={() => toggleReviewer(c.login)}
-                    className={cn(
-                      "flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border transition-colors",
-                      selectedReviewers.includes(c.login)
-                        ? "bg-indigo-600 text-white border-indigo-600"
-                        : "border-zinc-200 text-zinc-600 hover:border-zinc-400 bg-white"
-                    )}
-                  >
-                    <img src={c.avatarUrl} alt={c.login} className="w-4 h-4 rounded-full" />
-                    {c.login}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          {error && <p className="text-xs text-red-600">{error}</p>}
-          <button type="submit" disabled={submitting || !form.title.trim() || !form.baseBranch.trim()}
-            className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-lg font-medium transition-colors">
-            <GitPullRequest size={12} /> {submitting ? "Creating…" : "Create PR"}
-          </button>
-        </form>
-      )}
-    </div>
-  );
-}
-
-// ── Detail panel ──────────────────────────────────────────────────────────────
+// ── Detail panel (conversation view) ─────────────────────────────────────────
 
 function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentTask; onClose: () => void; onRefresh: () => void; onTaskUpdated: (t: AgentTask) => void }) {
   const [polling, setPolling] = useState(false);
-  const [approving, setApproving] = useState(false);
-  const [resuming, setResuming] = useState<string | null>(null); // runId being resumed
+  const [replyText, setReplyText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [resuming, setResuming] = useState<string | null>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const isActive = task.status === "RUNNING" || task.status === "PENDING";
+  const hasSession = task.runs.some((r) => r.sessionId);
+  const canReply = !isActive && hasSession;
 
   useEffect(() => {
-    if (task.status !== "RUNNING" && task.status !== "PENDING") return;
+    if (!isActive) return;
     setPolling(true);
     const id = setInterval(() => { onRefresh(); }, 3000);
     return () => { clearInterval(id); setPolling(false); };
-  }, [task.status, onRefresh]);
+  }, [isActive, onRefresh]);
 
-  const handleApprove = async (comment: string) => {
-    setApproving(true);
-    try {
-      const { task: updated } = await api.approveAgentTask(task.id, comment || undefined);
-      onTaskUpdated(updated);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to approve");
-    } finally {
-      setApproving(false);
+  // Scroll to bottom when new content arrives
+  useEffect(() => {
+    if (threadRef.current) {
+      threadRef.current.scrollTop = threadRef.current.scrollHeight;
     }
-  };
+  }, [task.runs.length, isActive]);
 
   const handleResume = async (runId: string) => {
     setResuming(runId);
@@ -721,14 +607,50 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
       onTaskUpdated(updated);
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to resume run");
-    } finally {
-      setResuming(null);
+    } finally { setResuming(null); }
+  };
+
+  const handleSend = async () => {
+    const msg = replyText.trim();
+    if (!msg || sending) return;
+    setSending(true);
+    setReplyText("");
+    try {
+      const { task: updated } = await api.sendAgentMessage(task.id, msg);
+      onTaskUpdated(updated);
+    } catch (err) {
+      setReplyText(msg); // restore on failure
+      alert(err instanceof Error ? err.message : "Failed to send message");
+    } finally { setSending(false); }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
     }
   };
 
+  // Build conversation: interleave user messages and agent turns
+  const turns: Array<{ type: "user"; text: string; isFirst?: boolean } | { type: "agent"; run: AgentRun }> = [];
+
+  // First user message = task description
+  if (task.description) {
+    turns.push({ type: "user", text: task.description, isFirst: true });
+  }
+
+  // Each run: if it has a userMessage, that comes first (unless it's the first run)
+  for (const run of task.runs) {
+    if (run.userMessage) {
+      turns.push({ type: "user", text: run.userMessage });
+    }
+    turns.push({ type: "agent", run });
+  }
+
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-start gap-3 px-5 py-4 border-b border-zinc-100 bg-white">
+      {/* Header */}
+      <div className="flex items-start gap-3 px-5 py-4 border-b border-zinc-100 bg-white shrink-0">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1 flex-wrap">
             <span className="text-xs font-mono font-semibold text-zinc-500 flex items-center gap-0.5">
@@ -740,67 +662,84 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
                 <Ticket size={10} /> Ticket
               </Link>
             )}
-            {task.parentTaskId && (
-              <span className="text-xs text-zinc-400 italic">sub-task</span>
-            )}
             {polling && <RefreshCw size={12} className="text-zinc-400 animate-spin" />}
           </div>
           <h2 className="font-semibold text-zinc-900 text-base leading-snug">{task.title}</h2>
           {task.repoPath && <p className="text-xs text-zinc-400 mt-0.5 font-mono">{task.repoPath}</p>}
-          <p className="text-xs text-zinc-400">{timeAgo(task.createdAt)}</p>
         </div>
         <button onClick={onClose} className="shrink-0 text-zinc-400 hover:text-zinc-600 mt-0.5"><X size={16} /></button>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
-        {task.description && (
-          <div className="px-5 py-4 border-b border-zinc-100">
-            <p className="text-xs font-medium text-zinc-400 uppercase tracking-wide mb-2">Instructions</p>
-            <p className="text-sm text-zinc-700 whitespace-pre-wrap leading-relaxed">{task.description}</p>
+      {/* Sub-tasks */}
+      {task.subTasks && task.subTasks.length > 0 && (
+        <div className="px-5 py-3 border-b border-zinc-100 shrink-0">
+          <p className="text-xs font-medium text-zinc-400 uppercase tracking-wide mb-2 flex items-center gap-1.5">
+            <Layers size={11} /> Sub-tasks ({task.subTasks.length})
+          </p>
+          <div className="space-y-1">
+            {task.subTasks.map((sub) => (
+              <div key={sub.id} className="flex items-center gap-2 text-xs">
+                <span className={cn("w-2 h-2 rounded-full shrink-0", sub.status === "DONE" ? "bg-emerald-500" : sub.status === "RUNNING" ? "bg-blue-500 animate-pulse" : sub.status === "FAILED" ? "bg-red-500" : "bg-zinc-300")} />
+                <span className="font-mono text-zinc-400">{taskLabel(sub)}</span>
+                <span className="text-zinc-600 truncate flex-1">{sub.repoPath ? sub.repoPath.split("/").pop() : sub.title}</span>
+                <StatusBadge status={sub.status} />
+              </div>
+            ))}
           </div>
-        )}
+        </div>
+      )}
 
-        {task.subTasks && task.subTasks.length > 0 && (
-          <div className="px-5 py-4 border-b border-zinc-100">
-            <p className="text-xs font-medium text-zinc-400 uppercase tracking-wide mb-2 flex items-center gap-1.5">
-              <Layers size={11} /> Sub-tasks ({task.subTasks.length})
-            </p>
-            <div className="space-y-1.5">
-              {task.subTasks.map((sub) => (
-                <div key={sub.id} className="flex items-center gap-2 text-sm">
-                  <span className={cn("w-2 h-2 rounded-full shrink-0",
-                    sub.status === "DONE" ? "bg-emerald-500" :
-                    sub.status === "RUNNING" ? "bg-blue-500 animate-pulse" :
-                    sub.status === "FAILED" ? "bg-red-500" : "bg-zinc-300"
-                  )} />
-                  <span className="font-mono text-xs text-zinc-400">{taskLabel(sub)}</span>
-                  <span className="text-xs text-zinc-600 truncate flex-1">{sub.repoPath ? sub.repoPath.split("/").pop() : sub.title}</span>
-                  <StatusBadge status={sub.status} />
-                </div>
-              ))}
+      {/* Conversation thread */}
+      <div ref={threadRef} className="flex-1 overflow-y-auto px-5 py-4 space-y-5 bg-zinc-50">
+        {turns.length === 0 ? (
+          <div className="flex items-center justify-center h-full">
+            <div className="text-center">
+              <Bot size={28} className="text-zinc-300 mx-auto mb-2" />
+              <p className="text-sm text-zinc-400">Starting up…</p>
             </div>
           </div>
+        ) : (
+          turns.map((turn, i) =>
+            turn.type === "user" ? (
+              <UserTurn key={i} text={turn.text} isFirst={turn.isFirst} />
+            ) : (
+              <AgentTurn
+                key={turn.run.id}
+                run={turn.run}
+                task={task}
+                onResume={resuming === null && turn.run.status === "FAILED" && turn.run.sessionId ? () => handleResume(turn.run.id) : undefined}
+              />
+            )
+          )
         )}
+      </div>
 
-        <div className="px-5 py-4 space-y-3">
-          <p className="text-xs font-medium text-zinc-400 uppercase tracking-wide">
-            Runs ({task.runs.length})
-          </p>
-          {task.runs.length === 0 ? (
-            <p className="text-sm text-zinc-400">No runs yet — task is queued.</p>
-          ) : (
-            [...task.runs].reverse().map((run) => (
-            <RunCard
-              key={run.id}
-              run={run}
-              onApprove={!approving ? handleApprove : undefined}
-              onResume={resuming === null && run.status === "FAILED" && run.sessionId ? () => handleResume(run.id) : undefined}
+      {/* Reply input */}
+      <div className="shrink-0 border-t border-zinc-200 bg-white px-4 py-3">
+        {canReply ? (
+          <div className="flex gap-2 items-end">
+            <textarea
+              ref={textareaRef}
+              className="flex-1 border border-zinc-200 rounded-xl px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white min-h-[40px] max-h-32"
+              placeholder="Reply to continue the conversation… (Enter to send, Shift+Enter for newline)"
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+              onKeyDown={handleKeyDown}
+              rows={1}
             />
-          ))
-          )}
-        </div>
-
-        <PrPanel task={task} />
+            <button
+              onClick={handleSend}
+              disabled={!replyText.trim() || sending}
+              className="flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors shrink-0"
+            >
+              {sending ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
+            </button>
+          </div>
+        ) : isActive ? (
+          <p className="text-xs text-zinc-400 text-center py-1">Agent is working… you can reply once it's done</p>
+        ) : !hasSession ? (
+          <p className="text-xs text-zinc-400 text-center py-1">No session captured — start a new task to continue</p>
+        ) : null}
       </div>
     </div>
   );
@@ -819,9 +758,7 @@ export default function AgentQueuePage() {
     try {
       const { tasks: t } = await api.listAgentTasks();
       setTasks(t);
-    } catch {} finally {
-      setLoading(false);
-    }
+    } catch {} finally { setLoading(false); }
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -847,7 +784,6 @@ export default function AgentQueuePage() {
   const selectedTask = tasks.find((t) => t.id === selectedId);
   const panelOpen = panel.type !== "none";
 
-  // Filter out sub-tasks from top-level list when their parent is also shown
   const parentIds = new Set(tasks.map((t) => t.id));
   const topLevelTasks = tasks.filter((t) => !t.parentTaskId || !parentIds.has(t.parentTaskId));
 
@@ -868,17 +804,11 @@ export default function AgentQueuePage() {
             )}
           </div>
           <div className="flex items-center gap-1.5">
-            <button
-              onClick={load}
-              className="p-1.5 text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100 rounded-lg transition-colors"
-              title="Refresh"
-            >
+            <button onClick={load} className="p-1.5 text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100 rounded-lg transition-colors" title="Refresh">
               <RefreshCw size={14} />
             </button>
-            <button
-              onClick={() => setPanel({ type: "create" })}
-              className="flex items-center gap-1 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
-            >
+            <button onClick={() => setPanel({ type: "create" })}
+              className="flex items-center gap-1 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">
               <Plus size={12} /> New
             </button>
           </div>
@@ -891,22 +821,14 @@ export default function AgentQueuePage() {
             <div className="p-8 text-center">
               <Bot size={32} className="text-zinc-300 mx-auto mb-3" />
               <p className="text-sm text-zinc-500 font-medium">No tasks yet</p>
-              <p className="text-xs text-zinc-400 mt-1">Queue a task and an agent will work on it</p>
-              <button
-                onClick={() => setPanel({ type: "create" })}
-                className="mt-4 text-xs px-3 py-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors"
-              >
-                Create first task
+              <p className="text-xs text-zinc-400 mt-1">Start a conversation with the agent</p>
+              <button onClick={() => setPanel({ type: "create" })} className="mt-4 text-xs px-3 py-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors">
+                New task
               </button>
             </div>
           ) : (
             topLevelTasks.map((t) => (
-              <TaskCard
-                key={t.id}
-                task={t}
-                selected={t.id === selectedId}
-                onClick={() => setPanel({ type: "detail", taskId: t.id })}
-              />
+              <TaskCard key={t.id} task={t} selected={t.id === selectedId} onClick={() => setPanel({ type: "detail", taskId: t.id })} />
             ))
           )}
         </div>
