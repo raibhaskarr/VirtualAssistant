@@ -217,7 +217,10 @@ function PrPanel({ task }: { task: AgentTask }) {
   const implementRun = [...task.runs].reverse().find((r) => r.phase === "implement" && r.status === "SUCCEEDED");
   const existingPrUrl = implementRun?.prUrl;
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ title: task.title, body: "", baseBranch: "develop" });
+  const [form, setForm] = useState(() => {
+    const { result } = parseClaudeOutput(implementRun?.stdout ?? "");
+    return { title: task.title, body: result ?? "", baseBranch: "develop" };
+  });
   const [selectedReviewers, setSelectedReviewers] = useState<string[]>([]);
   const [collaborators, setCollaborators] = useState<{ login: string; avatarUrl: string }[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -255,7 +258,7 @@ function PrPanel({ task }: { task: AgentTask }) {
       {open && (
         <form onSubmit={handleCreate} className="border-t border-zinc-100 px-3 py-3 space-y-2 bg-zinc-50">
           <input className={inp} value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} placeholder="PR title" required />
-          <textarea className={cn(inp, "resize-none")} rows={2} placeholder="Description (optional)…" value={form.body} onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))} />
+          <textarea className={cn(inp, "resize-y")} rows={5} placeholder="Description (optional)…" value={form.body} onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))} />
           <input className={inp} value={form.baseBranch} onChange={(e) => setForm((f) => ({ ...f, baseBranch: e.target.value }))} placeholder="Base branch" required />
           {collaborators.length > 0 && (
             <div className="flex flex-wrap gap-1.5">

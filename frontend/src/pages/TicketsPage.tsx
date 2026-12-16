@@ -277,9 +277,23 @@ const STATUS_RUN_COLOR: Record<string, string> = {
   FAILED:    "bg-red-100 text-red-700",
 };
 
+function extractAgentResult(stdout: string): string | null {
+  for (const line of stdout.split("\n")) {
+    try {
+      const ev = JSON.parse(line) as { type?: string; result?: string };
+      if (ev.type === "result" && ev.result) return ev.result;
+    } catch { /* skip */ }
+  }
+  return null;
+}
+
 function TaskPrPanel({ task }: { task: AgentTask }) {
   const [open, setOpen] = useState(false);
-  const [baseBranch, setBaseBranch] = useState("main");
+  const [baseBranch, setBaseBranch] = useState("develop");
+  const [body, setBody] = useState(() => {
+    const lastSucceeded = [...task.runs].reverse().find((r) => r.status === "SUCCEEDED" && r.stdout);
+    return lastSucceeded ? (extractAgentResult(lastSucceeded.stdout) ?? "") : "";
+  });
   const [selectedReviewers, setSelectedReviewers] = useState<string[]>([]);
   const [collaborators, setCollaborators] = useState<{ login: string; avatarUrl: string }[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -312,8 +326,12 @@ function TaskPrPanel({ task }: { task: AgentTask }) {
       {open && (
         <div className="px-3 pb-3 space-y-2 bg-zinc-50">
           <div>
+            <label className="block text-xs text-zinc-500 mb-0.5">Description</label>
+            <textarea className="w-full border border-zinc-200 rounded px-2 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-indigo-300 resize-y" rows={5} value={body} onChange={(e) => setBody(e.target.value)} placeholder="PR description…" />
+          </div>
+          <div>
             <label className="block text-xs text-zinc-500 mb-0.5">Base branch</label>
-            <input className="w-full border border-zinc-200 rounded px-2 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-indigo-300" value={baseBranch} onChange={(e) => setBaseBranch(e.target.value)} placeholder="main" />
+            <input className="w-full border border-zinc-200 rounded px-2 py-1 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-indigo-300" value={baseBranch} onChange={(e) => setBaseBranch(e.target.value)} placeholder="develop" />
           </div>
           <div>
             <label className="block text-xs text-zinc-500 mb-0.5">
@@ -345,7 +363,7 @@ function TaskPrPanel({ task }: { task: AgentTask }) {
               setSubmitting(true);
               setError("");
               try {
-                const { prUrl: url } = await api.createAgentTaskPr(task.id, { title: task.title, baseBranch, reviewers: selectedReviewers });
+                const { prUrl: url } = await api.createAgentTaskPr(task.id, { title: task.title, body: body.trim() || undefined, baseBranch, reviewers: selectedReviewers });
                 setPrUrl(url);
               } catch (err) {
                 setError(err instanceof Error ? err.message : "Failed.");
