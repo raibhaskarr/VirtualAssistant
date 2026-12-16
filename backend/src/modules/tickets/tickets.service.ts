@@ -1,5 +1,6 @@
 import type { Ticket, TicketIssueType, TicketStatus, TicketPriority, Signal, Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma";
+import { getAnthropicToken } from "../../lib/anthropic-token";
 
 export interface CreateTicketInput {
   userId: string;
@@ -188,7 +189,7 @@ export async function suggestSignalGrouping(signalIds: string[], userId: string)
     `Signals to group:\n${signalText}\n\n` +
     `Return a JSON array of groups. Each group: { "title": "...", "description": "...", "signalIds": ["<uuid>", ...] }`;
 
-  const apiKey = process.env["ANTHROPIC_API_KEY"];
+  const apiKey = await getAnthropicToken();
   if (!apiKey) throw Object.assign(new Error("ANTHROPIC_API_KEY not configured"), { statusCode: 500 });
 
   const res = await fetch("https://api.anthropic.com/v1/messages", {

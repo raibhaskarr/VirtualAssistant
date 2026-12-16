@@ -280,3 +280,12 @@ model TicketComment {
 
   @@index([ticketId, createdAt])
 }
+
+// Key-value store for runtime configuration that changes without a deploy.
+// Currently used to hold the rotating Anthropic Bearer token so the backend
+// can pick it up without a service restart.
+model SystemSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

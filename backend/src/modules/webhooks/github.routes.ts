@@ -5,10 +5,15 @@ import { prisma } from "../../config/prisma";
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { captureEntry } from "../entries/entries.service";
-
-const anthropic = new Anthropic({ apiKey: process.env["ANTHROPIC_API_KEY"] });
+import { getAnthropicToken } from "../../lib/anthropic-token";
 
 async function extractAndSaveSignals(entryId: string, userId: string, text: string, source: string) {
+  const apiKey = await getAnthropicToken();
+  if (!apiKey) {
+    logger.warn("webhook: ANTHROPIC_API_KEY not configured — skipping signal extraction");
+    return;
+  }
+  const anthropic = new Anthropic({ apiKey });
   const truncated = text.length > 4000 ? text.slice(0, 4000) + "\n[truncated]" : text;
   let raw: string;
   try {

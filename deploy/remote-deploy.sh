@@ -143,14 +143,30 @@ fetch_anthropic_token() {
   # ~/.claude/.credentials.json is NOT touched — the claude CLI uses
   # CLAUDE_USE_SUBSCRIPTION=true with existing subscription credentials.
   # This MI token is only for direct Anthropic SDK calls in the backend.
-  log "writing ANTHROPIC_API_KEY to .env"
+
+  # Write to DB so the backend can read it dynamically without a restart.
+  # The migration has already run at this point, so SystemSetting exists.
+  local DB_URL EXPIRES_AT CREDENTIALS_JSON
+  DB_URL=$(grep "^DATABASE_URL=" "${ENV_FILE}" 2>/dev/null | cut -d= -f2- | tr -d '"') || true
+  if [[ -n "$DB_URL" ]]; then
+    EXPIRES_AT=$(date -u -d '+55 minutes' '+%Y-%m-%dT%H:%M:%SZ')
+    CREDENTIALS_JSON="{\"token\":\"${ANTHROPIC_TOKEN}\",\"expiresAt\":\"${EXPIRES_AT}\"}"
+    log "writing token to DB (expires ${EXPIRES_AT})"
+    psql "$DB_URL" -c "
+      INSERT INTO \"SystemSetting\" (key, value, \"updatedAt\")
+      VALUES ('anthropic_credentials', '${CREDENTIALS_JSON}', NOW())
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, \"updatedAt\" = NOW();
+    " || log "WARNING: could not write token to DB (psql failed)"
+  fi
+
+  log "writing ANTHROPIC_API_KEY to .env (cold-start fallback)"
   if grep -q "^ANTHROPIC_API_KEY=" "${ENV_FILE}" 2>/dev/null; then
     sed -i "s|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=${ANTHROPIC_TOKEN}|" "${ENV_FILE}"
   else
     echo "ANTHROPIC_API_KEY=${ANTHROPIC_TOKEN}" >> "${ENV_FILE}"
   fi
   export ANTHROPIC_API_KEY="$ANTHROPIC_TOKEN"
-  log "Anthropic token written to credentials file and .env (valid ~55 min)"
+  log "Anthropic token written to DB and .env (valid ~55 min)"
 }
 
 fetch_anthropic_token

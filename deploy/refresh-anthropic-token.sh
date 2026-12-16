@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Fetches a 1-hour Anthropic Bearer token via Azure Managed Identity + Key Vault,
-# writes ANTHROPIC_API_KEY to .env for direct SDK calls in the backend, then
-# restarts the service — UNLESS an agent run is currently RUNNING in the DB
-# (restarting mid-run would kill the subprocess and leave the run stuck).
+# Fetches a 1-hour Anthropic Bearer token via Azure Managed Identity + Key Vault
+# and stores it in the DB (SystemSetting.anthropic_credentials).  The backend
+# reads the token dynamically from DB and refreshes its in-memory cache when
+# less than 10 min remain — no service restart needed.
 # Called by the systemd timer every 50 minutes.
 set -euo pipefail
 
@@ -56,49 +56,34 @@ ANTH_RESP=$(curl -s -X POST "https://api.anthropic.com/v1/oauth/token" \
 ANTHROPIC_TOKEN=$(echo "$ANTH_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['access_token'])" 2>/dev/null) \
   || { log "ERROR: failed to get Anthropic token: $ANTH_RESP"; exit 1; }
 
-# ── Write token to .env for the backend Anthropic SDK ────────────────────────
-# NOTE: ~/.claude/.credentials.json is NOT touched here. The claude CLI uses
-# CLAUDE_USE_SUBSCRIPTION=true with the existing subscription credentials
-# (which have a long-lived refresh token). This MI token is only for direct
-# Anthropic SDK calls in the backend (tickets AI, signal grouping, etc.).
-log "writing ANTHROPIC_API_KEY to .env"
+# Load DATABASE_URL so we can write the token to the DB.
+if [[ -f "$ENV_FILE" ]]; then
+  _DB_URL=$(grep "^DATABASE_URL=" "$ENV_FILE" | cut -d= -f2- | tr -d '"')
+fi
+
+if [[ -z "${_DB_URL:-}" ]]; then
+  log "WARNING: DATABASE_URL not found in .env — cannot write token to DB"
+else
+  # Token expires in 3600s; we store expiry as now+55min so the backend refreshes
+  # its cache 5 min before the timer fires again (timer interval = 50 min).
+  EXPIRES_AT=$(date -u -d '+55 minutes' '+%Y-%m-%dT%H:%M:%SZ')
+  CREDENTIALS_JSON="{\"token\":\"${ANTHROPIC_TOKEN}\",\"expiresAt\":\"${EXPIRES_AT}\"}"
+  log "writing token to DB (expires ${EXPIRES_AT})"
+  psql "$_DB_URL" -c "
+    INSERT INTO \"SystemSetting\" (key, value, \"updatedAt\")
+    VALUES ('anthropic_credentials', '${CREDENTIALS_JSON}', NOW())
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, \"updatedAt\" = NOW();
+  " 2>&1 | while IFS= read -r line; do log "$line"; done
+fi
+
+# Also keep .env in sync so ANTHROPIC_API_KEY is available on cold start
+# (before the DB row exists or if the DB is unreachable).
+# NOTE: ~/.claude/ is NOT touched — the claude CLI uses CLAUDE_USE_SUBSCRIPTION=true.
+log "writing ANTHROPIC_API_KEY to .env (cold-start fallback)"
 if grep -q "^ANTHROPIC_API_KEY=" "${ENV_FILE}" 2>/dev/null; then
   sed -i "s|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=${ANTHROPIC_TOKEN}|" "${ENV_FILE}"
 else
   echo "ANTHROPIC_API_KEY=${ANTHROPIC_TOKEN}" >> "${ENV_FILE}"
 fi
 
-# Restart the service to pick up the new token — but wait for any running agent to finish first.
-# Restarting mid-run kills the agent subprocess and leaves its DB record stuck as RUNNING.
-# We wait up to 10 min (30s intervals). If still running after that, we restart anyway
-# (the agent is likely already stuck from a prior killed restart).
-if [[ -f "$ENV_FILE" ]]; then
-  _DB_URL=$(grep "^DATABASE_URL=" "$ENV_FILE" | cut -d= -f2- | tr -d '"')
-fi
-
-check_running() {
-  if [[ -n "${_DB_URL:-}" ]]; then
-    psql "$_DB_URL" -t -c 'SELECT COUNT(*) FROM "AgentRun" WHERE status = '\''RUNNING'\'';' 2>/dev/null | tr -d ' \n'
-  else
-    echo "0"
-  fi
-}
-
-WAIT_SECS=0
-MAX_WAIT=600
-while true; do
-  RUNNING_COUNT=$(check_running) || RUNNING_COUNT=0
-  [[ "$RUNNING_COUNT" -eq 0 ]] && break
-  if [[ "$WAIT_SECS" -ge "$MAX_WAIT" ]]; then
-    log "agent still RUNNING after ${MAX_WAIT}s — likely stuck from a prior restart; restarting anyway"
-    break
-  fi
-  log "waiting for $RUNNING_COUNT active agent run(s) to finish (${WAIT_SECS}s elapsed)…"
-  sleep 30
-  WAIT_SECS=$((WAIT_SECS + 30))
-done
-
-log "restarting virtualassistant.service"
-systemctl --user restart virtualassistant
-
-log "done — token valid ~55 min, next refresh in 50 min"
+log "done — token valid ~55 min, next refresh in 50 min (no service restart needed)"
