@@ -363,22 +363,6 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       },
     });
 
-    // Push implement branch to remote so a PR can be created after cleanup.
-    // Use token-authenticated URL so this works regardless of how origin is configured.
-    if (result.success && (run.phase as AgentRunPhase) === "implement") {
-      const ghToken = process.env["GITHUB_TOKEN"];
-      const { stdout: remoteOut } = await execAsync(`git -C "${worktreePath}" remote get-url origin`).catch(() => ({ stdout: "" }));
-      const rawRemote = remoteOut.trim()
-        .replace(/^git@github\.com:/, "https://github.com/")
-        .replace(/\.git$/, "");
-      const pushUrl = ghToken && rawRemote.includes("github.com")
-        ? rawRemote.replace("https://github.com/", `https://${ghToken}@github.com/`) + ".git"
-        : "origin";
-      await execAsync(`git -C "${worktreePath}" push "${pushUrl}" "${branchName}" --force-with-lease`)
-        .then(() => logger.info({ runId: run.id, branchName }, "implement branch pushed to remote"))
-        .catch((err) => logger.warn({ err, branchName }, "branch push failed — PR creation will not be available"));
-    }
-
     logger.info({ runId: run.id, agent: run.agent, success: result.success }, "agent run done");
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -391,8 +375,7 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
         : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
 
-      // Auto-commit any uncommitted changes so nothing is lost regardless of outcome.
-      // On success the agent may have left work unstaged; on failure this is the WIP state.
+      // 1. Auto-commit any uncommitted changes (agent may have left work unstaged).
       await execAsync(`git -C "${worktreePath}" status --porcelain`)
         .then(async ({ stdout: s }) => {
           if (s.trim()) {
@@ -403,8 +386,14 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
         })
         .catch(() => {});
 
-      // Never delete the branch — keep it so the user can review, push, and open a PR.
-      // The branch is cleaned up after PR creation (createPrForTask).
+      // 2. Push branch and auto-create PR on successful implement runs.
+      if (runSucceeded && (run.phase as AgentRunPhase) === "implement") {
+        await autoPushAndCreatePr({ task, run, worktreePath, branchName, localRepoPath }).catch((err) => {
+          logger.warn({ err, branchName }, "auto push+PR failed — branch kept locally for manual push");
+        });
+      }
+
+      // 3. Remove worktree (keep the branch; it was either pushed or kept for resume).
       await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: undefined }).catch((err) => {
         logger.warn({ err, worktreePath }, "worktree cleanup failed — manual cleanup may be needed");
       });
@@ -501,20 +490,6 @@ async function executeResumeRun(
       },
     });
 
-    if (runSucceeded) {
-      const ghToken = process.env["GITHUB_TOKEN"];
-      const { stdout: remoteOut } = await execAsync(`git -C "${worktreePath}" remote get-url origin`).catch(() => ({ stdout: "" }));
-      const rawRemote = remoteOut.trim()
-        .replace(/^git@github\.com:/, "https://github.com/")
-        .replace(/\.git$/, "");
-      const pushUrl = ghToken && rawRemote.includes("github.com")
-        ? rawRemote.replace("https://github.com/", `https://${ghToken}@github.com/`) + ".git"
-        : "origin";
-      await execAsync(`git -C "${worktreePath}" push "${pushUrl}" "${branchName}" --force-with-lease`)
-        .then(() => logger.info({ runId: newRun.id, branchName }, "resume branch pushed"))
-        .catch((err) => logger.warn({ err, branchName }, "resume branch push failed"));
-    }
-
     logger.info({ runId: newRun.id, success: runSucceeded }, "agent resume run done");
   } catch (err) {
     clearInterval(flushInterval);
@@ -527,6 +502,8 @@ async function executeResumeRun(
     if (worktreeCreated) {
       const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
         : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+
+      // 1. Auto-commit uncommitted changes.
       await execAsync(`git -C "${worktreePath}" status --porcelain`)
         .then(async ({ stdout: s }) => {
           if (s.trim()) {
@@ -536,6 +513,15 @@ async function executeResumeRun(
           }
         })
         .catch(() => {});
+
+      // 2. Push + auto-create PR on successful implement resume.
+      if (runSucceeded && (newRun.phase as AgentRunPhase) === "implement") {
+        await autoPushAndCreatePr({ task, run: newRun, worktreePath, branchName, localRepoPath }).catch((err) => {
+          logger.warn({ err, branchName }, "auto push+PR failed on resume — branch kept locally");
+        });
+      }
+
+      // 3. Remove worktree (branch kept for PR or resume).
       await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: undefined }).catch((err) => {
         logger.warn({ err, worktreePath }, "worktree cleanup failed");
       });
@@ -571,6 +557,93 @@ export async function resumeAgentRun(taskId: string, runId: string, userId: stri
     include: { runs: { orderBy: { createdAt: "asc" } }, subTasks: { include: { runs: { orderBy: { createdAt: "asc" } } } } },
   });
   return { task: updated! };
+}
+
+function extractResultText(stdout: string): string | null {
+  for (const line of stdout.split("\n").reverse()) {
+    if (!line.trim()) continue;
+    try {
+      const ev = JSON.parse(line) as { type?: string; result?: string };
+      if (ev.type === "result" && ev.result) return ev.result;
+    } catch { /* skip non-JSON */ }
+  }
+  return null;
+}
+
+async function autoPushAndCreatePr(opts: {
+  task: AgentTask;
+  run: AgentRun;
+  worktreePath: string;
+  branchName: string;
+  localRepoPath: string;
+}): Promise<void> {
+  const { task, run, worktreePath, branchName, localRepoPath } = opts;
+  const ghToken = process.env["GITHUB_TOKEN"];
+  if (!ghToken) { logger.warn("GITHUB_TOKEN not set — skipping auto push+PR"); return; }
+
+  const { stdout: remoteOut } = await execAsync(`git -C "${worktreePath}" remote get-url origin`).catch(() => ({ stdout: "" }));
+  const rawRemote = remoteOut.trim()
+    .replace(/^git@github\.com:/, "https://github.com/")
+    .replace(/\.git$/, "");
+  if (!rawRemote.includes("github.com")) { logger.warn({ branchName }, "remote is not GitHub — skipping auto PR"); return; }
+
+  const ownerRepo = extractOwnerRepo(task.repoPath, rawRemote);
+  if (!ownerRepo) return;
+
+  // Push using token-authenticated HTTPS URL.
+  const pushUrl = rawRemote.replace("https://github.com/", `https://${ghToken}@github.com/`) + ".git";
+  await execAsync(`git -C "${worktreePath}" push "${pushUrl}" "${branchName}" --force-with-lease`);
+  logger.info({ runId: run.id, branchName }, "implement branch pushed to remote");
+
+  // Detect default base branch (develop → main → master).
+  let baseBranch = "develop";
+  const { stdout: branches } = await execAsync(`git -C "${localRepoPath}" branch -r`).catch(() => ({ stdout: "" }));
+  if (!branches.includes("origin/develop") && branches.includes("origin/main")) baseBranch = "main";
+  else if (!branches.includes("origin/develop") && branches.includes("origin/master")) baseBranch = "master";
+
+  // Extract result summary from NDJSON stdout for PR body.
+  const run_full = await prisma.agentRun.findUnique({ where: { id: run.id } }).catch(() => null);
+  const resultText = run_full ? extractResultText(run_full.stdout) : null;
+  const prBody = resultText ?? `Implemented by ${run.agent} agent.`;
+
+  const ghHeaders = {
+    "Authorization": `Bearer ${ghToken}`,
+    "Content-Type": "application/json",
+    "Accept": "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+
+  const prRes = await fetch(`https://api.github.com/repos/${ownerRepo}/pulls`, {
+    method: "POST",
+    headers: ghHeaders,
+    body: JSON.stringify({ title: task.title, body: prBody, head: branchName, base: baseBranch }),
+  });
+
+  if (!prRes.ok) {
+    const e = await prRes.json().catch(() => ({})) as { message?: string; errors?: { message?: string }[] };
+    // 422 "A pull request already exists" is not a failure — just log it.
+    if (prRes.status === 422 && e.errors?.some((x) => x.message?.includes("already exists"))) {
+      logger.info({ branchName }, "PR already exists — skipping creation");
+      return;
+    }
+    throw new Error(e.message ?? `GitHub API ${prRes.status}`);
+  }
+
+  const pr = await prRes.json() as { html_url: string; number: number };
+  logger.info({ runId: run.id, prUrl: pr.html_url }, "auto-created PR");
+
+  if (task.ticketId) {
+    await prisma.ticket.update({
+      where: { id: task.ticketId },
+      data: { linkedPrUrl: pr.html_url, linkedBranch: branchName },
+    }).catch((err) => logger.warn({ err }, "failed to link PR to ticket"));
+  }
+
+  // Store PR URL on the run so the UI can link to it.
+  await prisma.agentRun.update({
+    where: { id: run.id },
+    data: { prUrl: pr.html_url } as never,
+  }).catch(() => {});
 }
 
 function extractOwnerRepo(repoPath: string, remoteUrl: string | null): string | null {

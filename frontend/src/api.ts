@@ -189,6 +189,7 @@ export interface AgentRun {
   error: string | null;
   sessionId: string | null;
   branchName: string | null;
+  prUrl: string | null;
   createdAt: string;
   completedAt: string | null;
 }
