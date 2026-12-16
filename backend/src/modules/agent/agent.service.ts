@@ -377,28 +377,28 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
         : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
 
-      // 1. Auto-commit any uncommitted changes (agent may have left work unstaged).
-      await execAsync(`git -C "${worktreePath}" status --porcelain`)
-        .then(async ({ stdout: s }) => {
-          if (s.trim()) {
-            await execAsync(`git -C "${worktreePath}" add -A`);
-            const label = runSucceeded ? "agent changes" : `WIP: partial changes (run ${run.id.slice(0, 8)})`;
-            await execAsync(`git -C "${worktreePath}" commit -m "${label}" --no-verify`);
-          }
-        })
-        .catch(() => {});
+      // 1. Auto-commit any uncommitted changes. Set identity in case the repo has no user config.
+      const { stdout: porcelain } = await execAsync(`git -C "${worktreePath}" status --porcelain`).catch(() => ({ stdout: "" }));
+      if (porcelain.trim()) {
+        const label = runSucceeded ? "agent changes" : `WIP: partial changes (run ${run.id.slice(0, 8)})`;
+        const gitId = `-c user.name="VA Agent" -c user.email="agent@va.local"`;
+        const commitResult = await execAsync(`git ${gitId} -C "${worktreePath}" add -A && git ${gitId} -C "${worktreePath}" commit -m "${label}" --no-verify`)
+          .then(() => { logger.info({ runId: run.id, branchName }, "auto-committed agent changes"); return true; })
+          .catch((err) => { logger.warn({ err, runId: run.id, worktreePath }, "auto-commit failed"); return false; });
+        if (!commitResult) {
+          logger.warn({ runId: run.id, worktreePath }, "uncommitted changes remain in worktree — not removing worktree so files are preserved");
+        }
+      }
 
       // 2. Push branch and auto-create PR on successful implement runs.
       if (runSucceeded && (run.phase as AgentRunPhase) === "implement") {
         await autoPushAndCreatePr({ task, run, worktreePath, branchName, localRepoPath }).catch((err) => {
-          logger.warn({ err, branchName }, "auto push+PR failed — branch kept locally for manual push");
+          logger.warn({ err, branchName }, "auto push+PR failed — branch kept locally, worktree preserved");
         });
       }
 
-      // 3. Remove worktree (keep the branch; it was either pushed or kept for resume).
-      await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: undefined }).catch((err) => {
-        logger.warn({ err, worktreePath }, "worktree cleanup failed — manual cleanup may be needed");
-      });
+      // 3. Do NOT remove the worktree — files are kept so code is never lost even if push/commit fails.
+      //    Worktrees accumulate in WORKTREE_BASE and can be cleaned up manually or after PR is merged.
     }
   }
 }
@@ -505,16 +505,15 @@ async function executeResumeRun(
       const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
         : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
 
-      // 1. Auto-commit uncommitted changes.
-      await execAsync(`git -C "${worktreePath}" status --porcelain`)
-        .then(async ({ stdout: s }) => {
-          if (s.trim()) {
-            await execAsync(`git -C "${worktreePath}" add -A`);
-            const label = runSucceeded ? "agent changes" : `WIP: partial changes (resume run ${newRun.id.slice(0, 8)})`;
-            await execAsync(`git -C "${worktreePath}" commit -m "${label}" --no-verify`);
-          }
-        })
-        .catch(() => {});
+      // 1. Auto-commit uncommitted changes. Set identity in case the repo has no user config.
+      const { stdout: porcelainResume } = await execAsync(`git -C "${worktreePath}" status --porcelain`).catch(() => ({ stdout: "" }));
+      if (porcelainResume.trim()) {
+        const label = runSucceeded ? "agent changes" : `WIP: partial changes (resume run ${newRun.id.slice(0, 8)})`;
+        const gitId = `-c user.name="VA Agent" -c user.email="agent@va.local"`;
+        await execAsync(`git ${gitId} -C "${worktreePath}" add -A && git ${gitId} -C "${worktreePath}" commit -m "${label}" --no-verify`)
+          .then(() => logger.info({ runId: newRun.id, branchName }, "auto-committed resume agent changes"))
+          .catch((err) => logger.warn({ err, runId: newRun.id, worktreePath }, "auto-commit failed on resume"));
+      }
 
       // 2. Push + auto-create PR on successful implement resume.
       if (runSucceeded && (newRun.phase as AgentRunPhase) === "implement") {
@@ -523,10 +522,8 @@ async function executeResumeRun(
         });
       }
 
-      // 3. Remove worktree (branch kept for PR or resume).
-      await removeWorktree({ repoPath: localRepoPath, worktreePath, deleteBranch: undefined }).catch((err) => {
-        logger.warn({ err, worktreePath }, "worktree cleanup failed");
-      });
+      // 3. Do NOT remove the worktree — files are kept so code is never lost.
+      //    Clean up manually or after the PR is merged.
     }
   }
 }
