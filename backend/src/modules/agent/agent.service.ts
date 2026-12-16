@@ -284,6 +284,8 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
 
   try {
     const localRepoPath = await ensureRepo(task.repoPath);
+    // Delete the local branch if it already exists from a prior run so git worktree add doesn't fail.
+    await execAsync(`git -C "${localRepoPath}" branch -D "${branchName}"`).catch(() => {});
     await createWorktree({ repoPath: localRepoPath, worktreePath, branch: branchName });
     worktreeCreated = true;
 
