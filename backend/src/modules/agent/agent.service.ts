@@ -600,60 +600,66 @@ async function autoPushAndCreatePr(opts: {
     return;
   }
 
-  // Push using token-authenticated HTTPS URL.
+  // Push using token-authenticated HTTPS URL — always push first so code is safe on GitHub
+  // even if PR creation fails afterwards.
   const pushUrl = rawRemote.replace("https://github.com/", `https://${ghToken}@github.com/`) + ".git";
   await execAsync(`git -C "${worktreePath}" push "${pushUrl}" "${branchName}" --force-with-lease`);
   logger.info({ runId: run.id, branchName }, "implement branch pushed to remote");
 
-  // Detect default base branch (develop → main → master).
-  let baseBranch = "develop";
-  const { stdout: branches } = await execAsync(`git -C "${localRepoPath}" branch -r`).catch(() => ({ stdout: "" }));
-  if (!branches.includes("origin/develop") && branches.includes("origin/main")) baseBranch = "main";
-  else if (!branches.includes("origin/develop") && branches.includes("origin/master")) baseBranch = "master";
+  // PR creation is best-effort — push already secured the code, so errors here just warn.
+  try {
+    // Detect default base branch (develop → main → master).
+    let baseBranch = "develop";
+    const { stdout: branches } = await execAsync(`git -C "${localRepoPath}" branch -r`).catch(() => ({ stdout: "" }));
+    if (!branches.includes("origin/develop") && branches.includes("origin/main")) baseBranch = "main";
+    else if (!branches.includes("origin/develop") && branches.includes("origin/master")) baseBranch = "master";
 
-  // Extract result summary from NDJSON stdout for PR body.
-  const run_full = await prisma.agentRun.findUnique({ where: { id: run.id } }).catch(() => null);
-  const resultText = run_full ? extractResultText(run_full.stdout) : null;
-  const prBody = resultText ?? `Implemented by ${run.agent} agent.`;
+    // Extract result summary from NDJSON stdout for PR body.
+    const run_full = await prisma.agentRun.findUnique({ where: { id: run.id } }).catch(() => null);
+    const resultText = run_full ? extractResultText(run_full.stdout) : null;
+    const prBody = resultText ?? `Implemented by ${run.agent} agent.`;
 
-  const ghHeaders = {
-    "Authorization": `Bearer ${ghToken}`,
-    "Content-Type": "application/json",
-    "Accept": "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-  };
+    const ghHeaders = {
+      "Authorization": `Bearer ${ghToken}`,
+      "Content-Type": "application/json",
+      "Accept": "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
 
-  const prRes = await fetch(`https://api.github.com/repos/${ownerRepo}/pulls`, {
-    method: "POST",
-    headers: ghHeaders,
-    body: JSON.stringify({ title: task.title, body: prBody, head: branchName, base: baseBranch }),
-  });
+    const prRes = await fetch(`https://api.github.com/repos/${ownerRepo}/pulls`, {
+      method: "POST",
+      headers: ghHeaders,
+      body: JSON.stringify({ title: task.title, body: prBody, head: branchName, base: baseBranch }),
+    });
 
-  if (!prRes.ok) {
-    const e = await prRes.json().catch(() => ({})) as { message?: string; errors?: { message?: string }[] };
-    // 422 "A pull request already exists" is not a failure — just log it.
-    if (prRes.status === 422 && e.errors?.some((x) => x.message?.includes("already exists"))) {
-      logger.info({ branchName }, "PR already exists — skipping creation");
+    if (!prRes.ok) {
+      const e = await prRes.json().catch(() => ({})) as { message?: string; errors?: { message?: string }[] };
+      if (prRes.status === 422 && e.errors?.some((x) => x.message?.includes("already exists"))) {
+        logger.info({ branchName }, "PR already exists — skipping creation");
+        return;
+      }
+      logger.warn({ branchName, status: prRes.status, msg: e.message }, "PR creation failed — branch was pushed, code is safe on GitHub");
       return;
     }
-    throw new Error(e.message ?? `GitHub API ${prRes.status}`);
+
+    const pr = await prRes.json() as { html_url: string; number: number };
+    logger.info({ runId: run.id, prUrl: pr.html_url }, "auto-created PR");
+
+    if (task.ticketId) {
+      await prisma.ticket.update({
+        where: { id: task.ticketId },
+        data: { linkedPrUrl: pr.html_url, linkedBranch: branchName },
+      }).catch((err) => logger.warn({ err }, "failed to link PR to ticket"));
+    }
+
+    // Store PR URL on the run so the UI can link to it.
+    await prisma.agentRun.update({
+      where: { id: run.id },
+      data: { prUrl: pr.html_url } as never,
+    }).catch(() => {});
+  } catch (prErr) {
+    logger.warn({ err: prErr, branchName }, "PR creation threw — branch was pushed, code is safe on GitHub");
   }
-
-  const pr = await prRes.json() as { html_url: string; number: number };
-  logger.info({ runId: run.id, prUrl: pr.html_url }, "auto-created PR");
-
-  if (task.ticketId) {
-    await prisma.ticket.update({
-      where: { id: task.ticketId },
-      data: { linkedPrUrl: pr.html_url, linkedBranch: branchName },
-    }).catch((err) => logger.warn({ err }, "failed to link PR to ticket"));
-  }
-
-  // Store PR URL on the run so the UI can link to it.
-  await prisma.agentRun.update({
-    where: { id: run.id },
-    data: { prUrl: pr.html_url } as never,
-  }).catch(() => {});
 }
 
 function extractOwnerRepo(repoPath: string, remoteUrl: string | null): string | null {
