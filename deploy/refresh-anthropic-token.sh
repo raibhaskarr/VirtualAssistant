@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fetches a 1-hour Anthropic Bearer token via Azure Managed Identity + Key Vault,
-# writes it into ~/.claude/.credentials.json (so the claude CLI uses it via
-# CLAUDE_USE_SUBSCRIPTION=true), and also writes ANTHROPIC_API_KEY to .env
-# for direct SDK calls in the backend.
+# writes ANTHROPIC_API_KEY to .env for direct SDK calls in the backend, then
+# restarts the service — UNLESS an agent run is currently RUNNING in the DB
+# (restarting mid-run would kill the subprocess and leave the run stuck).
 # Called by the systemd timer every 50 minutes.
 set -euo pipefail
 
@@ -67,6 +67,36 @@ if grep -q "^ANTHROPIC_API_KEY=" "${ENV_FILE}" 2>/dev/null; then
 else
   echo "ANTHROPIC_API_KEY=${ANTHROPIC_TOKEN}" >> "${ENV_FILE}"
 fi
+
+# Restart the service to pick up the new token — but wait for any running agent to finish first.
+# Restarting mid-run kills the agent subprocess and leaves its DB record stuck as RUNNING.
+# We wait up to 10 min (30s intervals). If still running after that, we restart anyway
+# (the agent is likely already stuck from a prior killed restart).
+if [[ -f "$ENV_FILE" ]]; then
+  _DB_URL=$(grep "^DATABASE_URL=" "$ENV_FILE" | cut -d= -f2- | tr -d '"')
+fi
+
+check_running() {
+  if [[ -n "${_DB_URL:-}" ]]; then
+    psql "$_DB_URL" -t -c 'SELECT COUNT(*) FROM "AgentRun" WHERE status = '\''RUNNING'\'';' 2>/dev/null | tr -d ' \n'
+  else
+    echo "0"
+  fi
+}
+
+WAIT_SECS=0
+MAX_WAIT=600
+while true; do
+  RUNNING_COUNT=$(check_running) || RUNNING_COUNT=0
+  [[ "$RUNNING_COUNT" -eq 0 ]] && break
+  if [[ "$WAIT_SECS" -ge "$MAX_WAIT" ]]; then
+    log "agent still RUNNING after ${MAX_WAIT}s — likely stuck from a prior restart; restarting anyway"
+    break
+  fi
+  log "waiting for $RUNNING_COUNT active agent run(s) to finish (${WAIT_SECS}s elapsed)…"
+  sleep 30
+  WAIT_SECS=$((WAIT_SECS + 30))
+done
 
 log "restarting virtualassistant.service"
 systemctl --user restart virtualassistant
