@@ -258,7 +258,7 @@ export const api = {
 
   listRecent: (limit = 20) => request<{ entries: Entry[] }>(`/entries?limit=${limit}`),
 
-  createAgentTask: (data: { title: string; description: string; repoPath?: string; agents: AgentName[]; phase?: "plan" | "implement" | "review"; sourceEntryId?: string; ticketId?: string; projectId?: string; githubIssueNumber?: number; githubIssueUrl?: string; githubRepo?: string }) =>
+  createAgentTask: (data: { title: string; description: string; repoPath?: string; repoPaths?: string[]; agents: AgentName[]; phase?: "plan" | "implement" | "review"; sourceEntryId?: string; ticketId?: string; projectId?: string; githubIssueNumber?: number; githubIssueUrl?: string; githubRepo?: string }) =>
     request<{ task: AgentTask }>("/agent/tasks", { method: "POST", body: JSON.stringify(data) }),
 
   approveAgentTask: (taskId: string, comment?: string) =>

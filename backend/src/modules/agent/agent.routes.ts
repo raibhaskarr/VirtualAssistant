@@ -16,6 +16,7 @@ const CreateTaskSchema = z.object({
   title: z.string().min(1).max(500),
   description: z.string().min(1).max(10_000),
   repoPath: z.string().min(1).optional(),
+  repoPaths: z.array(z.string().min(1)).min(1).max(20).optional(),
   agents: z.array(AgentNameSchema).min(1).max(3),
   phase: z.enum(["plan", "implement", "review"]).optional(),
   sourceEntryId: z.string().uuid().optional(),

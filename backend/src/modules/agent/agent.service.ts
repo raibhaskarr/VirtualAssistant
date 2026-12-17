@@ -10,7 +10,6 @@ import {
   createClaudeCodeCli,
   createCodexCli,
   createGeminiCli,
-  createWorktree,
   pickUniqueWorktreePath,
   spawnCli,
   getChangedFiles,
@@ -82,6 +81,10 @@ async function ensureRepo(repoPath: string): Promise<string> {
   if (fs.existsSync(path.join(localPath, ".git"))) {
     logger.info({ localPath }, "repo exists — fetching latest");
     await execAsync(`git -C "${localPath}" fetch origin`).catch(() => undefined);
+    // Update develop/main so worktrees branch from the latest base
+    await execAsync(`git -C "${localPath}" fetch origin develop:develop`).catch(() =>
+      execAsync(`git -C "${localPath}" fetch origin main:main`).catch(() => undefined)
+    );
   } else {
     logger.info({ repoPath, localPath }, "cloning repo");
     await fs.promises.mkdir(REPO_BASE, { recursive: true });
@@ -100,6 +103,7 @@ export interface CreateAgentTaskInput {
   title: string;
   description: string;
   repoPath?: string;
+  repoPaths?: string[];
   agents: AgentName[];
   phase?: AgentRunPhase;
   sourceEntryId?: string;
@@ -134,6 +138,61 @@ export async function createAgentTask(input: CreateAgentTaskInput): Promise<Task
       new Error(`At least one valid agent required. Supported: ${SUPPORTED_AGENTS.join(", ")}`),
       { statusCode: 400 }
     );
+  }
+
+  // If repoPaths array provided, fan out to one sub-task per repo URL.
+  // Each URL is passed as repoPath so ensureRepo can clone/fetch it automatically.
+  if (input.repoPaths && input.repoPaths.length > 0 && !input.repoPath) {
+    const repoUrls = [...new Set(input.repoPaths.filter(Boolean))];
+    const phase = input.phase ?? "implement";
+
+    const parentNumber = await nextTaskNumber(input.userId);
+    const parentTask = await prisma.agentTask.create({
+      data: {
+        userId: input.userId,
+        number: parentNumber,
+        title: input.title,
+        description: input.description,
+        repoPath: "",
+        sourceEntryId: input.sourceEntryId ?? null,
+        ticketId: input.ticketId ?? null,
+        projectId: input.projectId ?? null,
+        githubIssueNumber: input.githubIssueNumber ?? null,
+        githubIssueUrl: input.githubIssueUrl ?? null,
+        githubRepo: input.githubRepo ?? null,
+        status: "RUNNING",
+        runs: { create: [] },
+      } as never,
+      include: { runs: true },
+    });
+
+    logger.info({ parentTaskId: parentTask.id, repoCount: repoUrls.length }, "creating sub-tasks per repo URL");
+
+    let childNumber = parentNumber + 1;
+    for (const repoUrl of repoUrls) {
+      const repoName = repoUrl.split("/").pop()?.replace(/\.git$/, "") ?? repoUrl;
+      const childTask = await prisma.agentTask.create({
+        data: {
+          userId: input.userId,
+          number: childNumber++,
+          title: `${input.title} [${repoName}]`,
+          description: input.description,
+          repoPath: repoUrl,
+          sourceEntryId: input.sourceEntryId ?? null,
+          ticketId: input.ticketId ?? null,
+          projectId: input.projectId ?? null,
+          parentTaskId: parentTask.id,
+          status: "PENDING",
+          runs: { create: validAgents.map((agent) => ({ agent, phase, status: "PENDING" })) },
+        },
+        include: { runs: true },
+      });
+      dispatchTask(childTask).catch((err) => {
+        logger.error({ err, taskId: childTask.id }, "child repo agent task dispatch crashed");
+      });
+    }
+
+    return parentTask;
   }
 
   // If projectId provided but no repoPath, fan out to all project repos as sub-tasks
@@ -317,8 +376,10 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
         // Branch exists but no live worktree → add worktree without -b (checkout existing branch).
         await execAsync(`git -C "${localRepoPath}" worktree add "${worktreePath}" "${branchName}"`);
       } else {
-        // Fresh task — create branch and worktree together.
-        await createWorktree({ repoPath: localRepoPath, worktreePath, branch: branchName });
+        // Fresh task — create branch off develop (or main) so it's based on the latest.
+        const startPoint = await execAsync(`git -C "${localRepoPath}" rev-parse --verify develop 2>/dev/null`)
+          .then(() => "develop").catch(() => "main");
+        await execAsync(`git -C "${localRepoPath}" worktree add -b "${branchName}" "${worktreePath}" "${startPoint}"`);
       }
     }
     worktreeReady = true;

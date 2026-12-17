@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, type GitHubIssue, type AgentTask, type AgentName, type Project } from "../api";
+import { api, type GitHubIssue, type AgentTask, type AgentName } from "../api";
 import { cn } from "../lib/utils";
 import {
   Bot, RefreshCw, Terminal, ChevronRight, CheckCircle, GitPullRequest,
@@ -142,16 +142,14 @@ function TaskPrPanel({ task }: { task: AgentTask }) {
 
 // ── Agent section (per GitHub issue) ─────────────────────────────────────────
 
-type RunMode = "single" | "project";
-
 function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
   const navigate = useNavigate();
   const [tasks, setTasks] = useState<AgentTask[]>([]);
-  const [repos, setRepos] = useState<{ name: string; path: string; remoteUrl: string | null }[]>([]);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [ghRepos, setGhRepos] = useState<{ name: string; remoteUrl: string; localPath: string }[]>([]);
   const [showForm, setShowForm] = useState(false);
-  const [runMode, setRunMode] = useState<RunMode>("single");
-  const [form, setForm] = useState({ repoPath: "", agents: ["claude-code"] as AgentName[], projectId: "" });
+  const [selectedRepos, setSelectedRepos] = useState<string[]>([]);
+  const [repoSearch, setRepoSearch] = useState("");
+  const [agents, setAgents] = useState<AgentName[]>(["claude-code"]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [replyTexts, setReplyTexts] = useState<Record<string, string>>({});
@@ -170,8 +168,7 @@ function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
 
   useEffect(() => {
     loadTasks();
-    api.listAgentRepos().then(({ repos: r }) => setRepos(r)).catch(() => {});
-    api.listProjects().then(({ projects: p }) => setProjects(p)).catch(() => {});
+    api.listGitHubRepos().then(({ repos: r }) => setGhRepos(r)).catch(() => {});
   }, [loadTasks]);
 
   // Poll while any task is active
@@ -186,21 +183,35 @@ function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
     return () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
   }, [tasks, loadTasks]);
 
+  const toggleRepo = (url: string) =>
+    setSelectedRepos((prev) => prev.includes(url) ? prev.filter((r) => r !== url) : [...prev, url]);
+
+  const filteredRepos = ghRepos.filter((r) =>
+    !repoSearch || r.name.toLowerCase().includes(repoSearch.toLowerCase())
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (selectedRepos.length === 0) { setError("Select at least one repo."); return; }
     setSubmitting(true); setError("");
     try {
-      await api.createAgentTask({
+      const taskData = {
         title: `${issue.repoName}#${issue.number}: ${issue.title}`,
         description: issue.body ?? issue.title,
-        agents: form.agents,
-        phase: "implement",
-        ...(runMode === "single" ? { repoPath: form.repoPath } : { projectId: form.projectId }),
+        agents,
+        phase: "implement" as const,
         githubIssueNumber: issue.number,
         githubIssueUrl: issue.htmlUrl,
         githubRepo: issue.repo,
-      });
+      };
+      if (selectedRepos.length === 1) {
+        await api.createAgentTask({ ...taskData, repoPath: selectedRepos[0] });
+      } else {
+        await api.createAgentTask({ ...taskData, repoPaths: selectedRepos });
+      }
       setShowForm(false);
+      setSelectedRepos([]);
+      setRepoSearch("");
       await loadTasks();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed.");
@@ -226,8 +237,6 @@ function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
     } finally { setCreatingReview((p) => ({ ...p, [task.id]: false })); }
   };
 
-  const inp = "w-full border border-zinc-200 rounded-lg px-3 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-indigo-300";
-
   return (
     <div className="mt-4 border border-zinc-200 rounded-xl overflow-hidden">
       <div className="flex items-center gap-2 px-4 py-2.5 bg-zinc-50 border-b border-zinc-200">
@@ -243,43 +252,67 @@ function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
 
       {showForm && (
         <form onSubmit={handleSubmit} className="px-4 py-3 space-y-2 bg-white border-b border-zinc-100">
-          <div className="flex gap-2">
-            {(["single", "project"] as RunMode[]).map((m) => (
-              <button key={m} type="button" onClick={() => setRunMode(m)}
-                className={cn("flex-1 py-1 rounded-lg text-xs font-medium border transition-colors capitalize",
-                  runMode === m ? "bg-indigo-600 text-white border-indigo-600" : "border-zinc-200 text-zinc-600 hover:border-zinc-300")}>
-                {m === "single" ? "Single repo" : "Project"}
-              </button>
-            ))}
+          {/* Repo multi-select */}
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs text-zinc-500 font-medium">Repos ({selectedRepos.length} selected)</label>
+              {selectedRepos.length > 0 && (
+                <button type="button" onClick={() => setSelectedRepos([])} className="text-xs text-zinc-400 hover:text-zinc-600">Clear</button>
+              )}
+            </div>
+            <div className="relative mb-1.5">
+              <Search size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
+              <input
+                className="w-full pl-6 pr-2 py-1 text-xs border border-zinc-200 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-indigo-300"
+                placeholder="Filter repos…"
+                value={repoSearch}
+                onChange={(e) => setRepoSearch(e.target.value)}
+              />
+            </div>
+            <div className="max-h-36 overflow-y-auto border border-zinc-200 rounded-lg divide-y divide-zinc-100">
+              {filteredRepos.length === 0 ? (
+                <p className="text-xs text-zinc-400 px-3 py-2">No repos found</p>
+              ) : filteredRepos.map((r) => {
+                const checked = selectedRepos.includes(r.remoteUrl);
+                return (
+                  <button
+                    key={r.remoteUrl}
+                    type="button"
+                    onClick={() => toggleRepo(r.remoteUrl)}
+                    className={cn("flex items-center gap-2 w-full px-3 py-1.5 text-left transition-colors text-xs",
+                      checked ? "bg-indigo-50 text-indigo-700" : "bg-white text-zinc-700 hover:bg-zinc-50")}
+                  >
+                    <span className={cn("w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0",
+                      checked ? "bg-indigo-600 border-indigo-600" : "border-zinc-300")}>
+                      {checked && <span className="text-white text-[8px] font-bold">✓</span>}
+                    </span>
+                    <span className="font-medium truncate">{r.name}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          {runMode === "single" ? (
-            <select className={inp} value={form.repoPath} onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} required>
-              <option value="">Select repo…</option>
-              {repos.map((r) => <option key={r.path} value={r.path}>{r.name}</option>)}
-            </select>
-          ) : (
-            <select className={inp} value={form.projectId} onChange={(e) => setForm((f) => ({ ...f, projectId: e.target.value }))} required>
-              <option value="">Select project…</option>
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          )}
+
+          {/* Agent selector */}
           <div className="flex gap-1.5">
             {(["claude-code", "codex", "gemini-cli"] as AgentName[]).map((a) => (
               <button key={a} type="button"
-                onClick={() => setForm((f) => ({ ...f, agents: f.agents.includes(a) ? f.agents.filter((x) => x !== a) : [...f.agents, a] }))}
+                onClick={() => setAgents((prev) => prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a])}
                 className={cn("px-2 py-0.5 rounded text-xs font-medium border transition-colors",
-                  form.agents.includes(a) ? "bg-indigo-600 text-white border-indigo-600" : "border-zinc-200 text-zinc-600 hover:border-zinc-300")}>
+                  agents.includes(a) ? "bg-indigo-600 text-white border-indigo-600" : "border-zinc-200 text-zinc-600 hover:border-zinc-300")}>
                 {a}
               </button>
             ))}
           </div>
+
           {error && <p className="text-xs text-red-600">{error}</p>}
           <div className="flex gap-2">
-            <button type="submit" disabled={submitting || (!form.repoPath && runMode === "single") || (!form.projectId && runMode === "project")}
+            <button type="submit" disabled={submitting || selectedRepos.length === 0}
               className="flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-lg text-xs font-medium transition-colors">
-              <Bot size={11} /> {submitting ? "Starting…" : "Start"}
+              <Bot size={11} /> {submitting ? "Starting…" : `Start${selectedRepos.length > 1 ? ` (${selectedRepos.length} repos)` : ""}`}
             </button>
-            <button type="button" onClick={() => setShowForm(false)} className="px-3 py-1.5 text-xs text-zinc-500 hover:text-zinc-700 border border-zinc-200 rounded-lg transition-colors">
+            <button type="button" onClick={() => { setShowForm(false); setSelectedRepos([]); setRepoSearch(""); }}
+              className="px-3 py-1.5 text-xs text-zinc-500 hover:text-zinc-700 border border-zinc-200 rounded-lg transition-colors">
               Cancel
             </button>
           </div>
