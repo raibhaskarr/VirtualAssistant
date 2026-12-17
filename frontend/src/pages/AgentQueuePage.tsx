@@ -856,6 +856,20 @@ export default function AgentQueuePage() {
             <button onClick={load} className="p-1.5 text-zinc-400 hover:text-zinc-600 hover:bg-zinc-100 rounded-lg transition-colors" title="Refresh">
               <RefreshCw size={14} />
             </button>
+            {tasks.length > 0 && (
+              <button
+                onClick={async () => {
+                  if (!confirm(`Delete all ${tasks.length} tasks? This cannot be undone.`)) return;
+                  await api.clearAgentQueue();
+                  setTasks([]);
+                  setPanel({ type: "none" });
+                }}
+                className="p-1.5 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                title="Clear all tasks"
+              >
+                <X size={14} />
+              </button>
+            )}
             <button onClick={() => setPanel({ type: "create" })}
               className="flex items-center gap-1 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">
               <Plus size={12} /> New

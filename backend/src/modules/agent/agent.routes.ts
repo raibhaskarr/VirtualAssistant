@@ -189,3 +189,15 @@ agentRouter.get("/agent/tasks/by-github-issue", async (req: Request, res: Respon
     next(err);
   }
 });
+
+agentRouter.delete("/agent/tasks", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { prisma } = await import("../../config/prisma");
+    const userId = req.user!.id;
+    await prisma.agentRun.deleteMany({ where: { task: { userId } } });
+    const { count } = await prisma.agentTask.deleteMany({ where: { userId } });
+    res.json({ deleted: count });
+  } catch (err) {
+    next(err);
+  }
+});

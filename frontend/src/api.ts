@@ -330,6 +330,8 @@ export const api = {
 
   listAgentTasks: () => request<{ tasks: AgentTask[] }>("/agent/tasks"),
 
+  clearAgentQueue: () => request<{ deleted: number }>("/agent/tasks", { method: "DELETE" }),
+
   resumeAgentRun: (taskId: string, runId: string) =>
     request<{ task: AgentTask }>(`/agent/tasks/${taskId}/runs/${runId}/resume`, { method: "POST" }),
 
