@@ -100,6 +100,7 @@ jobs:
             [ -n "${AZURE_KEYVAULT_URL}" ] && echo "AZURE_KEYVAULT_URL=${AZURE_KEYVAULT_URL}" || true
             echo "CLAUDE_BINARY=/home/tsadmin/.npm-global/bin/claude"
             echo "CLAUDE_USE_SUBSCRIPTION=true"
+            echo "GITHUB_ASSIGNEE_LOGIN=raibhaskarr"
           } > ~/tradesocio/virtualAssistant/.env
           chmod 600 ~/tradesocio/virtualAssistant/.env
 
