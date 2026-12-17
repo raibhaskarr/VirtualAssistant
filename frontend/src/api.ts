@@ -354,6 +354,12 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  stopAgentTask: (taskId: string) => request<{ stopped: boolean }>(`/agent/tasks/${taskId}/stop`, { method: "POST" }),
+
+  commitAndPushTask: (taskId: string) => request<{ pushed: boolean; branchName: string }>(`/agent/tasks/${taskId}/commit`, { method: "POST" }),
+
+  markTaskComplete: (taskId: string) => request<AgentTask>(`/agent/tasks/${taskId}/complete`, { method: "POST" }),
+
   listAgentRepos: () => request<{ repos: { name: string; path: string; remoteUrl: string | null }[] }>("/agent/repos"),
 
   listTickets: (filters?: { status?: TicketStatus; issueType?: TicketIssueType; limit?: number }) => {

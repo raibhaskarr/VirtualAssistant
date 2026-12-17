@@ -4,7 +4,7 @@ import os from "node:os";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { requireAuth } from "../../middleware/requireAuth";
-import { createAgentTask, approveAgentTask, getAgentTask, listAgentTasksForTicket, listAgentTasks, createPrForTask, listRepoCollaborators, resumeAgentRun, sendAgentMessage, SUPPORTED_AGENTS } from "./agent.service";
+import { createAgentTask, approveAgentTask, getAgentTask, listAgentTasksForTicket, listAgentTasks, createPrForTask, listRepoCollaborators, resumeAgentRun, sendAgentMessage, stopAgentTask, commitAndPushTask, markTaskComplete, SUPPORTED_AGENTS } from "./agent.service";
 
 export const agentRouter = Router();
 
@@ -200,4 +200,25 @@ agentRouter.delete("/agent/tasks", async (req: Request, res: Response, next: Nex
   } catch (err) {
     next(err);
   }
+});
+
+agentRouter.post("/agent/tasks/:id/stop", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await stopAgentTask(req.params.id, req.user!.id);
+    res.json({ stopped: true });
+  } catch (err) { next(err); }
+});
+
+agentRouter.post("/agent/tasks/:id/commit", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await commitAndPushTask(req.params.id, req.user!.id);
+    res.json(result);
+  } catch (err) { next(err); }
+});
+
+agentRouter.post("/agent/tasks/:id/complete", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const task = await markTaskComplete(req.params.id, req.user!.id);
+    res.json(task);
+  } catch (err) { next(err); }
 });

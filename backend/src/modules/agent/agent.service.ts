@@ -42,6 +42,9 @@ const claudeEnv: Record<string, string | undefined> | undefined =
     ? { ANTHROPIC_API_KEY: undefined }
     : undefined;
 
+// Tracks AbortControllers for in-flight runs so they can be killed via stopAgentTask().
+const activeRunControllers = new Map<string, AbortController>();
+
 // One instance per CLI type, reused across all tasks (stateless).
 const cliRegistry = {
   "claude-code": createClaudeCodeCli({ binaryPath: process.env["CLAUDE_BINARY"] ?? "claude", env: claudeEnv }),
@@ -451,11 +454,21 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       : phase === "review" ? REVIEW_ALLOWED_TOOLS
       : IMPLEMENT_ALLOWED_TOOLS;
 
+    // For implement phase: inject a system prompt that forbids mid-run questions.
+    // Claude sometimes outputs "Should I commit?" or "Please allow edits" even with
+    // --permission-mode auto, stalling a headless run indefinitely.
+    const systemPrompt = phase === "implement"
+      ? "You are running fully non-interactively in an automated pipeline. You have FULL permission to read, edit, write, commit, and push files — no additional approval is needed. NEVER ask for user confirmation, permission, or input of any kind. NEVER output phrases like 'should I', 'please allow', 'do you want me to', or 'shall I'. Make all decisions yourself and proceed immediately without pausing."
+      : undefined;
+
+    const abortController = new AbortController();
+    activeRunControllers.set(run.id, abortController);
     const result = await cli.run({
       task: taskPrompt,
       worktreePath,
       timeoutMs: 2 * 60 * 60 * 1000, // 2 hours — complex tasks can take a while
       allowedTools,
+      systemPrompt,
       onStdout: (chunk) => {
         liveStdout += chunk;
         dirty = true;
@@ -474,8 +487,9 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
         }
       },
       onStderr: (chunk) => { liveStderr += chunk; dirty = true; },
-    });
+    }, abortController.signal);
 
+    activeRunControllers.delete(run.id);
     clearInterval(flushInterval);
     runSucceeded = result.success;
 
@@ -495,6 +509,7 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
 
     logger.info({ runId: run.id, agent: run.agent, success: result.success }, "agent run done");
   } catch (err) {
+    activeRunControllers.delete(run.id);
     const message = err instanceof Error ? err.message : String(err);
     logger.error({ err, runId: run.id, agent: run.agent }, "agent run threw");
     await prisma.agentRun
@@ -1061,4 +1076,73 @@ export async function listRepoCollaborators(taskId: string, userId: string): Pro
 
   const users = await res.json() as { login: string; avatar_url: string }[];
   return users.map((u) => ({ login: u.login, avatarUrl: u.avatar_url }));
+}
+
+export async function stopAgentTask(taskId: string, userId: string): Promise<void> {
+  const task = await prisma.agentTask.findFirst({ where: { id: taskId, userId }, include: { runs: true } });
+  if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
+
+  const activeRuns = task.runs.filter((r) => r.status === "RUNNING" || r.status === "PENDING");
+  for (const run of activeRuns) {
+    const controller = activeRunControllers.get(run.id);
+    if (controller) { controller.abort(); activeRunControllers.delete(run.id); }
+    await prisma.agentRun
+      .update({ where: { id: run.id }, data: { status: "FAILED", error: "Stopped by user", completedAt: new Date() } })
+      .catch(() => {});
+  }
+  if (activeRuns.length > 0) {
+    await prisma.agentTask.update({ where: { id: taskId }, data: { status: "FAILED" } }).catch(() => {});
+  }
+  logger.info({ taskId, stoppedRuns: activeRuns.length }, "agent task stopped by user");
+}
+
+export async function commitAndPushTask(taskId: string, userId: string): Promise<{ pushed: boolean; branchName: string }> {
+  const task = await prisma.agentTask.findFirst({
+    where: { id: taskId, userId },
+    include: { runs: { orderBy: { createdAt: "desc" } } },
+  });
+  if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
+
+  const run = task.runs.find((r) => r.branchName);
+  if (!run?.branchName) throw Object.assign(new Error("No branch found for this task"), { statusCode: 400 });
+
+  const branchName = run.branchName;
+  const localRepoPath = fs.existsSync(task.repoPath)
+    ? task.repoPath
+    : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+
+  const { stdout: wtList } = await execAsync(`git -C "${localRepoPath}" worktree list --porcelain`).catch(() => ({ stdout: "" }));
+  const existingBlock = wtList.split("\n\n").find((block) => block.includes(`branch refs/heads/${branchName}`));
+  const worktreePath = existingBlock
+    ?.split("\n")
+    .find((line) => line.startsWith("worktree "))
+    ?.replace("worktree ", "")
+    .trim();
+
+  if (!worktreePath || !fs.existsSync(worktreePath)) {
+    throw Object.assign(new Error("Worktree not found — the agent run may have been cleaned up"), { statusCode: 400 });
+  }
+
+  const { stdout: porcelain } = await execAsync(`git -C "${worktreePath}" status --porcelain`).catch(() => ({ stdout: "" }));
+  if (porcelain.trim()) {
+    const gitId = `-c user.name="VA Agent" -c user.email="agent@va.local"`;
+    await execAsync(`git ${gitId} -C "${worktreePath}" add -A && git ${gitId} -C "${worktreePath}" commit -m "agent changes" --no-verify`);
+    logger.info({ taskId, branchName }, "manual commit triggered");
+  }
+
+  await autoPush({ task, run, worktreePath, branchName, localRepoPath });
+  return { pushed: true, branchName };
+}
+
+export async function markTaskComplete(taskId: string, userId: string): Promise<TaskWithRuns> {
+  const task = await prisma.agentTask.findFirst({ where: { id: taskId, userId } });
+  if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
+  return prisma.agentTask.update({
+    where: { id: taskId },
+    data: { status: "DONE" },
+    include: {
+      runs: { orderBy: { createdAt: "asc" } },
+      subTasks: { include: { runs: { orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "asc" } },
+    },
+  }) as unknown as TaskWithRuns;
 }

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { api, type AgentTask, type AgentRun, type AgentName } from "../api";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, GitPullRequest, ExternalLink, Hash, Layers, RotateCcw, Send, Code2, Wrench } from "lucide-react";
+import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, GitPullRequest, ExternalLink, Hash, Layers, RotateCcw, Send, Code2, Wrench, StopCircle, CheckCircle, GitCommit, FileSearch } from "lucide-react";
 
 const AGENT_OPTIONS: { value: AgentName; label: string; color: string }[] = [
   { value: "claude-code", label: "Claude Code", color: "bg-orange-100 text-orange-700" },
@@ -583,14 +583,20 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
   const [sending, setSending] = useState(false);
   const [implementing, setImplementing] = useState(false);
   const [requestingReview, setRequestingReview] = useState(false);
+  const [requestingPlan, setRequestingPlan] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [committing, setCommitting] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const [showPrPanel, setShowPrPanel] = useState(false);
   const [resuming, setResuming] = useState<string | null>(null);
-  const [feedbackMode, setFeedbackMode] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const isActive = task.status === "RUNNING" || task.status === "PENDING";
   const isDone = !isActive;
   const hasSession = task.runs.some((r) => r.sessionId);
+  const hasBranch = task.runs.some((r) => r.branchName) ||
+    (task.subTasks ?? []).some((sub) => sub.runs.some((r) => r.branchName));
   // Show PR panel if any implement run has a branch (pushed), regardless of success/failure
   const implementSucceeded = task.runs.some((r) => r.phase === "implement" && (r.status === "SUCCEEDED" || r.branchName));
 
@@ -623,7 +629,6 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     if (!msg || sending) return;
     setSending(true);
     setReplyText("");
-    setFeedbackMode(false);
     try {
       const { task: updated } = await api.sendAgentMessage(task.id, msg);
       onTaskUpdated(updated);
@@ -666,6 +671,57 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to request code review");
     } finally { setRequestingReview(false); }
+  };
+
+  const handleStop = async () => {
+    if (stopping) return;
+    setStopping(true);
+    try {
+      await api.stopAgentTask(task.id);
+      onRefresh();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to stop agent");
+    } finally { setStopping(false); }
+  };
+
+  const handleReviewPlan = async () => {
+    if (requestingPlan) return;
+    setRequestingPlan(true);
+    try {
+      const primaryAgent = (task.runs[0]?.agent ?? "claude-code") as AgentName;
+      const { task: planTask } = await api.createAgentTask({
+        title: `Re-analyse: ${task.title}`,
+        description: task.description,
+        repoPath: task.repoPath || undefined,
+        agents: [primaryAgent],
+        phase: "plan",
+      });
+      onTaskUpdated(planTask);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to start plan review");
+    } finally { setRequestingPlan(false); }
+  };
+
+  const handleCommit = async () => {
+    if (committing) return;
+    setCommitting(true);
+    try {
+      await api.commitAndPushTask(task.id);
+      onRefresh();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to commit and push");
+    } finally { setCommitting(false); }
+  };
+
+  const handleComplete = async () => {
+    if (completing) return;
+    setCompleting(true);
+    try {
+      const updated = await api.markTaskComplete(task.id);
+      onTaskUpdated(updated);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to mark complete");
+    } finally { setCompleting(false); }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -760,84 +816,90 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
 
       {/* Action area */}
       <div className="shrink-0 border-t border-zinc-200 bg-white px-4 py-3 space-y-2">
-        {isActive ? (
-          <p className="text-xs text-zinc-400 text-center py-1">Agent is working… you can reply once it's done</p>
-        ) : isDone ? (
-          <>
-            {/* PR panel — for direct runs on this task */}
-            {implementSucceeded && <PrPanel task={task} />}
-            {/* PR panels for sub-tasks (GitHub webhook tasks fan out to child tasks per repo) */}
-            {task.subTasks?.filter((sub) =>
-              sub.runs.some((r) => r.phase === "implement" && (r.status === "SUCCEEDED" || r.branchName))
-            ).map((sub) => (
-              <div key={sub.id} className="space-y-1">
-                <p className="text-xs text-zinc-400 truncate">{sub.repoPath?.split("/").pop() ?? sub.title}</p>
-                <PrPanel task={sub} />
-              </div>
-            ))}
+        {/* Stop button — only while running */}
+        {isActive && (
+          <button
+            onClick={handleStop}
+            disabled={stopping}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors"
+          >
+            {stopping ? <RefreshCw size={14} className="animate-spin" /> : <StopCircle size={14} />}
+            {stopping ? "Stopping…" : "Stop Agent"}
+          </button>
+        )}
 
-            {/* Three primary actions */}
-            {!feedbackMode && (
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  onClick={handleImplement}
-                  disabled={implementing}
-                  className="flex flex-col items-center gap-1 px-2 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-xl text-xs font-medium transition-colors"
-                >
-                  {implementing ? <RefreshCw size={13} className="animate-spin" /> : <Wrench size={13} />}
-                  Implement
-                </button>
-                <button
-                  onClick={handleCodeReview}
-                  disabled={requestingReview || !task.repoPath}
-                  className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors"
-                >
-                  {requestingReview ? <RefreshCw size={13} className="animate-spin" /> : <Code2 size={13} />}
-                  Review Code
-                </button>
-                <button
-                  onClick={() => { setFeedbackMode(true); setTimeout(() => textareaRef.current?.focus(), 50); }}
-                  disabled={!hasSession}
-                  className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors"
-                  title={!hasSession ? "No session to continue" : undefined}
-                >
-                  <Send size={13} />
-                  Feedback
-                </button>
-              </div>
-            )}
+        {/* PR panel (toggled by Create PR button) */}
+        {showPrPanel && implementSucceeded && <PrPanel task={task} />}
+        {showPrPanel && (task.subTasks ?? []).filter((sub) =>
+          sub.runs.some((r) => r.phase === "implement" && (r.status === "SUCCEEDED" || r.branchName))
+        ).map((sub) => (
+          <div key={sub.id} className="space-y-1">
+            <p className="text-xs text-zinc-400 truncate">{sub.repoPath?.split("/").pop() ?? sub.title}</p>
+            <PrPanel task={sub} />
+          </div>
+        ))}
 
-            {/* Feedback input */}
-            {feedbackMode && (
-              <div className="flex gap-2 items-end">
-                <textarea
-                  ref={textareaRef}
-                  className="flex-1 border border-zinc-200 rounded-xl px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white min-h-[40px] max-h-32"
-                  placeholder="Share feedback or ask for changes… (Enter to send, Shift+Enter for newline)"
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  rows={2}
-                />
-                <div className="flex flex-col gap-1 shrink-0">
-                  <button
-                    onClick={handleSend}
-                    disabled={!replyText.trim() || sending}
-                    className="flex items-center gap-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors"
-                  >
-                    {sending ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
-                  </button>
-                  <button
-                    onClick={() => { setFeedbackMode(false); setReplyText(""); }}
-                    className="flex items-center justify-center px-3 py-1.5 text-xs text-zinc-400 hover:text-zinc-600 border border-zinc-200 rounded-xl transition-colors"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              </div>
-            )}
-          </>
-        ) : null}
+        {/* 6-button grid — always visible when done */}
+        {isDone && (
+          <div className="grid grid-cols-3 gap-1.5">
+            <button onClick={handleImplement} disabled={implementing}
+              className="flex flex-col items-center gap-1 px-2 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-xl text-xs font-medium transition-colors">
+              {implementing ? <RefreshCw size={13} className="animate-spin" /> : <Wrench size={13} />}
+              Implement
+            </button>
+            <button onClick={handleReviewPlan} disabled={requestingPlan || !task.repoPath}
+              className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors">
+              {requestingPlan ? <RefreshCw size={13} className="animate-spin" /> : <FileSearch size={13} />}
+              Review Plan
+            </button>
+            <button onClick={handleCodeReview} disabled={requestingReview || !task.repoPath}
+              className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors">
+              {requestingReview ? <RefreshCw size={13} className="animate-spin" /> : <Code2 size={13} />}
+              Review Code
+            </button>
+            <button onClick={() => setShowPrPanel((v) => !v)} disabled={!hasBranch}
+              className={cn("flex flex-col items-center gap-1 px-2 py-2 border disabled:opacity-40 rounded-xl text-xs font-medium transition-colors",
+                showPrPanel ? "border-indigo-400 bg-indigo-50 text-indigo-700" : "border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 text-zinc-700")}>
+              <GitPullRequest size={13} />
+              Create PR
+            </button>
+            <button onClick={handleCommit} disabled={committing || !hasBranch}
+              className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors">
+              {committing ? <RefreshCw size={13} className="animate-spin" /> : <GitCommit size={13} />}
+              Push & Commit
+            </button>
+            <button onClick={handleComplete} disabled={completing}
+              className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors">
+              {completing ? <RefreshCw size={13} className="animate-spin" /> : <CheckCircle size={13} />}
+              Complete
+            </button>
+          </div>
+        )}
+
+        {/* Add Comment — always visible; disabled while agent is running */}
+        <div className="flex gap-2 items-end">
+          <textarea
+            ref={textareaRef}
+            className="flex-1 border border-zinc-200 rounded-xl px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white min-h-[36px] max-h-28 disabled:bg-zinc-50 disabled:text-zinc-400"
+            placeholder={
+              isActive ? "Agent is running — stop it first to add a comment"
+              : hasSession ? "Add comment, PR review notes, or feedback… (Enter to send)"
+              : "No session — start a new Implement or Review run to continue"
+            }
+            disabled={isActive || !hasSession}
+            value={replyText}
+            onChange={(e) => setReplyText(e.target.value)}
+            onKeyDown={handleKeyDown}
+            rows={1}
+          />
+          <button
+            onClick={handleSend}
+            disabled={!replyText.trim() || sending || isActive || !hasSession}
+            className="flex items-center gap-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors shrink-0"
+          >
+            {sending ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
+          </button>
+        </div>
       </div>
     </div>
   );
