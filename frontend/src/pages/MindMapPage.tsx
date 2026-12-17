@@ -439,19 +439,6 @@ export default function MindMapPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [embData]);
 
-  // ── Render guards ─────────────────────────────────────────────────────────
-  if (viewMode === "topics" && loading) return (
-    <div className="flex items-center justify-center h-full bg-zinc-950">
-      <RefreshCw size={22} className="text-zinc-300 animate-spin" />
-    </div>
-  );
-
-  if (viewMode === "topics" && error) return (
-    <div className="flex items-center justify-center h-full bg-zinc-950">
-      <p className="text-sm text-red-400">{error}</p>
-    </div>
-  );
-
   const topicsToRender = data ? (data.uncategorized.entryCount > 0
     ? [...data.topics, { name: "Uncategorized", entryCount: data.uncategorized.entryCount, entries: data.uncategorized.entries }]
     : data.topics) : [];
@@ -480,17 +467,17 @@ export default function MindMapPage() {
         </button>
       </div>
 
-      {/* SVG canvas */}
+      {/* SVG — always mounted so zoom attaches once on initial render */}
       <svg ref={svgRef} className="flex-1 h-full w-full" style={{ cursor: "grab" }}>
         <g className="zoom-layer">
 
           {/* ── Topic view ─────────────────────────────────────────────── */}
-          {viewMode === "topics" && (
+          {viewMode === "topics" && !loading && !error && (
             <>
               {links.map((link) => {
                 const src = typeof link.source === "object" ? link.source as SimNode : null;
                 const tgt = typeof link.target === "object" ? link.target as SimNode : null;
-                if (!src?.x || !src?.y || !tgt?.x || !tgt?.y) return null;
+                if (src?.x == null || src?.y == null || tgt?.x == null || tgt?.y == null) return null;
                 const colorIdx = tgt.kind === "entry" ? (tgt as EntrySimNode).topicColorIndex : 0;
                 return (
                   <line
@@ -504,7 +491,7 @@ export default function MindMapPage() {
               })}
 
               {nodes.map((node) => {
-                if (!node.x || !node.y) return null;
+                if (node.x == null || node.y == null) return null;
 
                 if (node.kind === "topic") {
                   const tn = node as TopicSimNode;
@@ -601,6 +588,18 @@ export default function MindMapPage() {
           })}
         </g>
       </svg>
+
+      {/* Topic loading / error overlays */}
+      {viewMode === "topics" && loading && (
+        <div className="absolute inset-0 flex items-center justify-center">
+          <RefreshCw size={22} className="text-zinc-300 animate-spin" />
+        </div>
+      )}
+      {viewMode === "topics" && error && (
+        <div className="absolute inset-0 flex items-center justify-center">
+          <p className="text-sm text-red-400">{error}</p>
+        </div>
+      )}
 
       {/* Embedding loading overlay */}
       {viewMode === "embeddings" && embLoading && (
