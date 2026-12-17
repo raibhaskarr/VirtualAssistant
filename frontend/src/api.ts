@@ -276,6 +276,23 @@ export interface MindMapData {
   totalEntries: number;
 }
 
+export interface EmbeddingPoint {
+  id: string;
+  x: number;
+  y: number;
+  title: string | null;
+  text: string;
+  tags: string[];
+  source: string | null;
+  createdAt: string | null;
+  topic: string | null;
+}
+
+export interface EmbeddingMapData {
+  points: EmbeddingPoint[];
+  totalChunks: number;
+}
+
 export const api = {
   login: (email: string, password: string) =>
     request<{ token: string; user: User }>("/auth/login", {
@@ -433,6 +450,8 @@ export const api = {
   checkGitHubOAuth: () => request<{ available: boolean }>("/auth/github/status"),
 
   getMindMapData: () => request<MindMapData>("/mindmap-data"),
+
+  getEmbeddingMapData: () => request<EmbeddingMapData>("/mindmap-data/embeddings"),
 
   uploadImage: async (file: File): Promise<string> => {
     const token = getToken();

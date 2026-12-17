@@ -1,9 +1,12 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { EntrySource } from "@prisma/client";
+import { UMAP } from "umap-js";
 import { requireAuth } from "../../middleware/requireAuth";
 import { captureEntry, getEntry, listRecent, search } from "./entries.service";
 import { prisma } from "../../config/prisma";
+import { pgPool } from "../../config/pgPool";
+import { env } from "../../config/env";
 
 export const entriesRouter = Router();
 
@@ -159,6 +162,81 @@ entriesRouter.get("/mindmap-data", async (req: Request, res: Response, next: Nex
       uncategorized: { entryCount: uncategorized.length, entries: uncategorized.slice(0, 50) },
       totalEntries: signalledEntryIds.size + uncategorized.length,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Embedding-based mind map: UMAP projection of va_chunks vectors → 2D scatter positions.
+// Caps at 500 entries for UMAP performance; deduplicates to one chunk per entry.
+entriesRouter.get("/mindmap-data/embeddings", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const table = env.VA_VECTOR_TABLE;
+
+    // One representative chunk per entry (first by id), limit 500
+    const chunkRows = await pgPool.query<{ entry_id: string; embedding_text: string }>(
+      `SELECT entry_id, embedding_text FROM (
+         SELECT
+           metadata->>'entryId' AS entry_id,
+           embedding::text        AS embedding_text,
+           ROW_NUMBER() OVER (PARTITION BY metadata->>'entryId' ORDER BY id) AS rn
+         FROM "${table}"
+         WHERE metadata->>'userId' = $1
+           AND embedding IS NOT NULL
+       ) sub
+       WHERE rn = 1
+       LIMIT 500`,
+      [userId],
+    );
+
+    if (chunkRows.rows.length < 2) {
+      return res.json({ points: [], totalChunks: chunkRows.rows.length });
+    }
+
+    // Parse pgvector text format "[0.1,0.2,...]" → number[]
+    const vectors = chunkRows.rows.map((r) => JSON.parse(r.embedding_text) as number[]);
+    const entryIds = chunkRows.rows.map((r) => r.entry_id);
+
+    const nNeighbors = Math.min(15, vectors.length - 1);
+    const umap = new UMAP({ nComponents: 2, nNeighbors, minDist: 0.1 });
+    const embedding2d = await umap.fitAsync(vectors);
+
+    // Fetch entry metadata in one query
+    const entries = await prisma.entry.findMany({
+      where: { id: { in: entryIds }, userId },
+      select: { id: true, title: true, text: true, tags: true, source: true, createdAt: true },
+    });
+    const entryMap = new Map(entries.map((e) => [e.id, e]));
+
+    // Fetch highest-confidence signal topic per entry
+    const signals = await prisma.signal.findMany({
+      where: { userId, entryId: { in: entryIds } },
+      select: { entryId: true, topic: true, confidence: true },
+      orderBy: { confidence: "desc" },
+    });
+    const topicMap = new Map<string, string>();
+    for (const sig of signals) {
+      if (!topicMap.has(sig.entryId)) topicMap.set(sig.entryId, sig.topic);
+    }
+
+    const points = entryIds.map((entryId, i) => {
+      const entry = entryMap.get(entryId);
+      const [x, y] = embedding2d[i] ?? [0, 0];
+      return {
+        id: entryId,
+        x,
+        y,
+        title: entry?.title ?? null,
+        text: entry ? entry.text.slice(0, 300) : "",
+        tags: entry?.tags ?? [],
+        source: entry?.source ?? null,
+        createdAt: entry?.createdAt ?? null,
+        topic: topicMap.get(entryId) ?? null,
+      };
+    });
+
+    res.json({ points, totalChunks: chunkRows.rows.length });
   } catch (err) {
     next(err);
   }

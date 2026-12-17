@@ -1,8 +1,8 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import * as d3 from "d3";
-import { api, type MindMapData, type MindMapEntry, type MindMapTopic } from "../api";
+import { api, type MindMapData, type MindMapEntry, type MindMapTopic, type EmbeddingMapData, type EmbeddingPoint } from "../api";
 import { cn } from "../lib/utils";
-import { RefreshCw, X, Search, Tag, Calendar, Zap, ChevronRight, Circle } from "lucide-react";
+import { RefreshCw, X, Search, Tag, Calendar, Zap, ChevronRight, Circle, Network, ChartScatter } from "lucide-react";
 
 // ── Color palette — one colour per topic (cycles) ─────────────────────────────
 
@@ -44,7 +44,7 @@ interface SimLink extends d3.SimulationLinkDatum<SimNode> {
   strength: number;
 }
 
-// ── Side panel ────────────────────────────────────────────────────────────────
+// ── Side panel (topic view) ───────────────────────────────────────────────────
 
 function EntryPanel({ entry, onClose }: { entry: MindMapEntry; onClose: () => void }) {
   const sourceColor = SOURCE_COLORS[entry.source] ?? "#6366f1";
@@ -98,7 +98,57 @@ function EntryPanel({ entry, onClose }: { entry: MindMapEntry; onClose: () => vo
   );
 }
 
-// ── Legend ────────────────────────────────────────────────────────────────────
+// ── Side panel (embedding view) ───────────────────────────────────────────────
+
+function EmbeddingPanel({ point, onClose }: { point: EmbeddingPoint; onClose: () => void }) {
+  const sourceColor = point.source ? SOURCE_COLORS[point.source] ?? "#6366f1" : "#6366f1";
+  return (
+    <div className="absolute top-0 right-0 h-full w-80 bg-white border-l border-zinc-200 shadow-xl flex flex-col z-10">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-100">
+        <span className="text-xs font-semibold text-zinc-700 truncate flex-1">{point.title ?? "Untitled entry"}</span>
+        <button onClick={onClose} className="text-zinc-400 hover:text-zinc-700 ml-2 shrink-0"><X size={16} /></button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+        <div className="flex flex-wrap gap-1.5">
+          {point.source && (
+            <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium text-white" style={{ background: sourceColor }}>
+              {point.source}
+            </span>
+          )}
+          {point.topic && (
+            <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-medium">
+              {point.topic}
+            </span>
+          )}
+          {point.tags.map((t) => (
+            <span key={t} className="inline-flex items-center gap-0.5 text-xs px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600">
+              <Tag size={9} /> {t}
+            </span>
+          ))}
+        </div>
+
+        {point.createdAt && (
+          <div className="text-xs text-zinc-400 flex items-center gap-1">
+            <Calendar size={10} /> {new Date(point.createdAt).toLocaleDateString()}
+          </div>
+        )}
+
+        <div className="bg-zinc-50 border border-zinc-100 rounded-lg px-3 py-2.5">
+          <p className="text-xs text-zinc-700 leading-relaxed whitespace-pre-wrap">{point.text}</p>
+        </div>
+
+        <a
+          href={`/search?q=${encodeURIComponent(point.title ?? point.text.slice(0, 80))}`}
+          className="flex items-center gap-1.5 text-xs text-indigo-600 hover:text-indigo-800 font-medium"
+        >
+          <Search size={11} /> Search similar entries <ChevronRight size={11} />
+        </a>
+      </div>
+    </div>
+  );
+}
+
+// ── Legend (topic view) ───────────────────────────────────────────────────────
 
 function Legend({ topics, expanded, onTopicClick }: {
   topics: MindMapTopic[];
@@ -128,13 +178,39 @@ function Legend({ topics, expanded, onTopicClick }: {
   );
 }
 
+// ── Embedding legend ──────────────────────────────────────────────────────────
+
+function EmbeddingLegend({ topics }: { topics: { name: string; count: number; colorIndex: number }[] }) {
+  return (
+    <div className="absolute top-4 left-4 bg-white/90 backdrop-blur-sm border border-zinc-200 rounded-xl p-3 max-h-72 overflow-y-auto w-52 shadow-sm z-10">
+      <p className="text-xs font-semibold text-zinc-700 mb-2">Topics</p>
+      <div className="space-y-1">
+        {topics.map((t) => (
+          <div key={t.name} className="flex items-center gap-2 px-2 py-1 text-xs text-zinc-600">
+            <Circle size={10} style={{ color: topicColor(t.colorIndex), fill: topicColor(t.colorIndex) }} className="shrink-0" />
+            <span className="truncate flex-1">{t.name}</span>
+            <span className="text-zinc-400 shrink-0">{t.count}</span>
+          </div>
+        ))}
+        <div className="flex items-center gap-2 px-2 py-1 text-xs text-zinc-400">
+          <Circle size={10} style={{ color: "#71717a", fill: "#71717a" }} className="shrink-0" />
+          <span className="truncate flex-1">No topic</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────────
+
+type ViewMode = "topics" | "embeddings";
 
 export default function MindMapPage() {
   const svgRef = useRef<SVGSVGElement>(null);
   const simRef = useRef<d3.Simulation<SimNode, SimLink> | null>(null);
   const transformRef = useRef<d3.ZoomTransform>(d3.zoomIdentity);
 
+  // Topic view state
   const [data, setData] = useState<MindMapData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -142,19 +218,38 @@ export default function MindMapPage() {
   const [selectedEntry, setSelectedEntry] = useState<MindMapEntry | null>(null);
   const [nodes, setNodes] = useState<SimNode[]>([]);
   const [links, setLinks] = useState<SimLink[]>([]);
-  const [, setTick] = useState(0); // forces re-render on simulation tick
+  const [, setTick] = useState(0);
 
-  const load = useCallback(async () => {
+  // Embedding view state
+  const [viewMode, setViewMode] = useState<ViewMode>("topics");
+  const [embData, setEmbData] = useState<EmbeddingMapData | null>(null);
+  const [embLoading, setEmbLoading] = useState(false);
+  const [embError, setEmbError] = useState("");
+  const [selectedEmbPoint, setSelectedEmbPoint] = useState<EmbeddingPoint | null>(null);
+
+  const loadTopics = useCallback(async () => {
     setLoading(true); setError("");
     try {
-      const d = await api.getMindMapData();
-      setData(d);
+      setData(await api.getMindMapData());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load");
     } finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  const loadEmbeddings = useCallback(async () => {
+    setEmbLoading(true); setEmbError("");
+    try {
+      setEmbData(await api.getEmbeddingMapData());
+    } catch (err) {
+      setEmbError(err instanceof Error ? err.message : "Failed to load embeddings");
+    } finally { setEmbLoading(false); }
+  }, []);
+
+  useEffect(() => { loadTopics(); }, [loadTopics]);
+
+  useEffect(() => {
+    if (viewMode === "embeddings" && !embData && !embLoading) loadEmbeddings();
+  }, [viewMode, embData, embLoading, loadEmbeddings]);
 
   // ── Build graph nodes/links whenever data or expandedTopic changes ────────
   useEffect(() => {
@@ -163,7 +258,6 @@ export default function MindMapPage() {
     const newNodes: SimNode[] = [];
     const newLinks: SimLink[] = [];
 
-    // All topics have topic nodes
     data.topics.forEach((topic, i) => {
       const radius = Math.max(20, Math.min(50, 10 + topic.entryCount * 1.5));
       const existing = nodes.find((n) => n.kind === "topic" && n.id === `topic:${topic.name}`) as TopicSimNode | undefined;
@@ -173,13 +267,11 @@ export default function MindMapPage() {
         topic,
         colorIndex: i,
         r: radius,
-        // preserve position if already placed
         x: existing?.x,
         y: existing?.y,
       });
     });
 
-    // If uncategorized entries exist, add an "uncategorized" topic node
     if (data.uncategorized.entryCount > 0) {
       const idx = data.topics.length;
       const existing = nodes.find((n) => n.kind === "topic" && n.id === "topic:__uncategorized") as TopicSimNode | undefined;
@@ -195,12 +287,10 @@ export default function MindMapPage() {
       });
     }
 
-    // If a topic is expanded, add entry nodes for it
     if (expandedTopic) {
       const topicNode = newNodes.find((n) => n.id === `topic:${expandedTopic}`) as TopicSimNode | undefined;
       if (topicNode) {
-        const entriesForTopic = topicNode.topic.entries;
-        entriesForTopic.forEach((entry) => {
+        topicNode.topic.entries.forEach((entry) => {
           const entryNodeId = `entry:${entry.id}`;
           const existing = nodes.find((n) => n.id === entryNodeId) as EntrySimNode | undefined;
           newNodes.push({
@@ -226,9 +316,9 @@ export default function MindMapPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, expandedTopic]);
 
-  // ── D3 force simulation ───────────────────────────────────────────────────
+  // ── D3 force simulation (topic view only) ─────────────────────────────────
   useEffect(() => {
-    if (nodes.length === 0) return;
+    if (viewMode !== "topics" || nodes.length === 0) return;
 
     const svg = svgRef.current;
     if (!svg) return;
@@ -245,8 +335,7 @@ export default function MindMapPage() {
           const src = l.source as SimNode;
           const tgt = l.target as SimNode;
           if (src.kind === "topic" && tgt.kind === "entry") {
-            const dist = 40 + (1 - (tgt as EntrySimNode).entry.confidence) * 80;
-            return dist;
+            return 40 + (1 - (tgt as EntrySimNode).entry.confidence) * 80;
           }
           return 150;
         })
@@ -262,18 +351,17 @@ export default function MindMapPage() {
       .on("tick", () => setTick((t) => t + 1));
 
     simRef.current = sim;
-
     return () => { sim.stop(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodes.length, links.length, expandedTopic]);
+  }, [nodes.length, links.length, expandedTopic, viewMode]);
 
-  // ── Zoom / pan setup ──────────────────────────────────────────────────────
+  // ── Zoom / pan ────────────────────────────────────────────────────────────
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
 
     const zoom = d3.zoom<SVGSVGElement, unknown>()
-      .scaleExtent([0.2, 4])
+      .scaleExtent([0.1, 8])
       .on("zoom", (event: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
         transformRef.current = event.transform;
         d3.select(svg).select<SVGGElement>("g.zoom-layer").attr("transform", event.transform.toString());
@@ -292,7 +380,6 @@ export default function MindMapPage() {
     setSelectedEntry(entry);
   }, []);
 
-  // drag for topic nodes
   const makeDrag = useCallback(() => {
     return d3.drag<Element, SimNode>()
       .on("start", (event, d) => {
@@ -306,24 +393,62 @@ export default function MindMapPage() {
       });
   }, []);
 
-  // Apply drag to topic nodes via ref callback
   useEffect(() => {
-    if (!svgRef.current) return;
+    if (!svgRef.current || viewMode !== "topics") return;
     d3.select(svgRef.current)
       .selectAll<Element, SimNode>("circle.node-circle")
       .data(nodes, (d) => d.id)
       .call(makeDrag() as unknown as (selection: d3.Selection<Element, SimNode, SVGSVGElement, unknown>) => void);
   });
 
-  if (loading) return (
-    <div className="flex items-center justify-center h-full">
+  // ── Embedding scatter plot: scale UMAP → screen ───────────────────────────
+  const { scaledEmbPoints, embTopics } = useMemo(() => {
+    if (!embData || embData.points.length === 0) return { scaledEmbPoints: [], embTopics: [] };
+
+    const svg = svgRef.current;
+    const { width, height } = svg ? svg.getBoundingClientRect() : { width: 1200, height: 800 };
+    const pad = 60;
+
+    const xs = embData.points.map((p) => p.x);
+    const ys = embData.points.map((p) => p.y);
+    const xScale = d3.scaleLinear().domain([Math.min(...xs), Math.max(...xs)]).range([pad, width - pad]);
+    const yScale = d3.scaleLinear().domain([Math.min(...ys), Math.max(...ys)]).range([pad, height - pad]);
+
+    // Collect unique topics and assign color indices
+    const topicIndexMap = new Map<string, number>();
+    const topicCounts = new Map<string, number>();
+    for (const p of embData.points) {
+      if (p.topic) {
+        if (!topicIndexMap.has(p.topic)) topicIndexMap.set(p.topic, topicIndexMap.size);
+        topicCounts.set(p.topic, (topicCounts.get(p.topic) ?? 0) + 1);
+      }
+    }
+
+    const embTopics = [...topicIndexMap.entries()]
+      .map(([name, colorIndex]) => ({ name, colorIndex, count: topicCounts.get(name) ?? 0 }))
+      .sort((a, b) => b.count - a.count);
+
+    const scaledEmbPoints = embData.points.map((p) => ({
+      ...p,
+      sx: xScale(p.x),
+      sy: yScale(p.y),
+      colorIndex: p.topic ? (topicIndexMap.get(p.topic) ?? -1) : -1,
+    }));
+
+    return { scaledEmbPoints, embTopics };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [embData]);
+
+  // ── Render guards ─────────────────────────────────────────────────────────
+  if (viewMode === "topics" && loading) return (
+    <div className="flex items-center justify-center h-full bg-zinc-950">
       <RefreshCw size={22} className="text-zinc-300 animate-spin" />
     </div>
   );
 
-  if (error) return (
-    <div className="flex items-center justify-center h-full">
-      <p className="text-sm text-red-500">{error}</p>
+  if (viewMode === "topics" && error) return (
+    <div className="flex items-center justify-center h-full bg-zinc-950">
+      <p className="text-sm text-red-400">{error}</p>
     </div>
   );
 
@@ -333,91 +458,142 @@ export default function MindMapPage() {
 
   return (
     <div className="relative flex h-full bg-zinc-950 overflow-hidden">
+      {/* View mode toggle */}
+      <div className="absolute top-4 right-4 z-20 flex items-center gap-1 bg-white/10 backdrop-blur-sm border border-white/10 rounded-full p-1">
+        <button
+          onClick={() => { setSelectedEntry(null); setSelectedEmbPoint(null); setViewMode("topics"); }}
+          className={cn(
+            "flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors",
+            viewMode === "topics" ? "bg-white text-zinc-900" : "text-zinc-300 hover:text-white"
+          )}
+        >
+          <Network size={12} /> Topics
+        </button>
+        <button
+          onClick={() => { setSelectedEntry(null); setSelectedEmbPoint(null); setViewMode("embeddings"); }}
+          className={cn(
+            "flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors",
+            viewMode === "embeddings" ? "bg-white text-zinc-900" : "text-zinc-300 hover:text-white"
+          )}
+        >
+          <ChartScatter size={12} /> Embeddings
+        </button>
+      </div>
+
       {/* SVG canvas */}
       <svg ref={svgRef} className="flex-1 h-full w-full" style={{ cursor: "grab" }}>
         <g className="zoom-layer">
-          {/* Links */}
-          {links.map((link) => {
-            const src = typeof link.source === "object" ? link.source as SimNode : null;
-            const tgt = typeof link.target === "object" ? link.target as SimNode : null;
-            if (!src?.x || !src?.y || !tgt?.x || !tgt?.y) return null;
-            const colorIdx = tgt.kind === "entry" ? (tgt as EntrySimNode).topicColorIndex : 0;
-            return (
-              <line
-                key={`${src.id}--${tgt.id}`}
-                x1={src.x} y1={src.y} x2={tgt.x} y2={tgt.y}
-                stroke={topicColor(colorIdx)}
-                strokeOpacity={0.25}
-                strokeWidth={1}
-              />
-            );
-          })}
 
-          {/* Nodes */}
-          {nodes.map((node) => {
-            if (!node.x || !node.y) return null;
-
-            if (node.kind === "topic") {
-              const tn = node as TopicSimNode;
-              const color = topicColor(tn.colorIndex);
-              const isExpanded = expandedTopic === tn.topic.name;
-              return (
-                <g key={node.id} transform={`translate(${node.x},${node.y})`}
-                  style={{ cursor: "pointer" }}
-                  onClick={() => handleTopicClick(tn.topic.name)}>
-                  <circle
-                    className="node-circle"
-                    r={tn.r}
-                    fill={color}
-                    fillOpacity={isExpanded ? 0.9 : 0.75}
-                    stroke={color}
-                    strokeWidth={isExpanded ? 2.5 : 1.5}
-                    strokeOpacity={isExpanded ? 1 : 0.6}
+          {/* ── Topic view ─────────────────────────────────────────────── */}
+          {viewMode === "topics" && (
+            <>
+              {links.map((link) => {
+                const src = typeof link.source === "object" ? link.source as SimNode : null;
+                const tgt = typeof link.target === "object" ? link.target as SimNode : null;
+                if (!src?.x || !src?.y || !tgt?.x || !tgt?.y) return null;
+                const colorIdx = tgt.kind === "entry" ? (tgt as EntrySimNode).topicColorIndex : 0;
+                return (
+                  <line
+                    key={`${src.id}--${tgt.id}`}
+                    x1={src.x} y1={src.y} x2={tgt.x} y2={tgt.y}
+                    stroke={topicColor(colorIdx)}
+                    strokeOpacity={0.25}
+                    strokeWidth={1}
                   />
-                  <text
-                    textAnchor="middle"
-                    dy="0.35em"
-                    fontSize={Math.max(8, Math.min(12, tn.r * 0.5))}
-                    fill="white"
-                    fontWeight="600"
-                    style={{ pointerEvents: "none", userSelect: "none" }}
-                  >
-                    {tn.topic.name.length > 14 ? tn.topic.name.slice(0, 12) + "…" : tn.topic.name}
-                  </text>
-                  <text
-                    textAnchor="middle"
-                    dy={tn.r + 14}
-                    fontSize={9}
-                    fill={color}
-                    fillOpacity={0.8}
-                    style={{ pointerEvents: "none", userSelect: "none" }}
-                  >
-                    {tn.topic.entryCount} {isExpanded ? "▾" : "▸"}
-                  </text>
-                </g>
-              );
-            }
+                );
+              })}
 
-            // Entry node
-            const en = node as EntrySimNode;
-            const color = topicColor(en.topicColorIndex);
-            const isSelected = selectedEntry?.id === en.entry.id;
+              {nodes.map((node) => {
+                if (!node.x || !node.y) return null;
+
+                if (node.kind === "topic") {
+                  const tn = node as TopicSimNode;
+                  const color = topicColor(tn.colorIndex);
+                  const isExpanded = expandedTopic === tn.topic.name;
+                  return (
+                    <g key={node.id} transform={`translate(${node.x},${node.y})`}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => handleTopicClick(tn.topic.name)}>
+                      <circle
+                        className="node-circle"
+                        r={tn.r}
+                        fill={color}
+                        fillOpacity={isExpanded ? 0.9 : 0.75}
+                        stroke={color}
+                        strokeWidth={isExpanded ? 2.5 : 1.5}
+                        strokeOpacity={isExpanded ? 1 : 0.6}
+                      />
+                      <text
+                        textAnchor="middle"
+                        dy="0.35em"
+                        fontSize={Math.max(8, Math.min(12, tn.r * 0.5))}
+                        fill="white"
+                        fontWeight="600"
+                        style={{ pointerEvents: "none", userSelect: "none" }}
+                      >
+                        {tn.topic.name.length > 14 ? tn.topic.name.slice(0, 12) + "…" : tn.topic.name}
+                      </text>
+                      <text
+                        textAnchor="middle"
+                        dy={tn.r + 14}
+                        fontSize={9}
+                        fill={color}
+                        fillOpacity={0.8}
+                        style={{ pointerEvents: "none", userSelect: "none" }}
+                      >
+                        {tn.topic.entryCount} {isExpanded ? "▾" : "▸"}
+                      </text>
+                    </g>
+                  );
+                }
+
+                const en = node as EntrySimNode;
+                const color = topicColor(en.topicColorIndex);
+                const isSelected = selectedEntry?.id === en.entry.id;
+                return (
+                  <g key={node.id} transform={`translate(${node.x},${node.y})`}
+                    style={{ cursor: "pointer" }}
+                    onClick={() => handleEntryClick(en.entry)}>
+                    <circle
+                      className="node-circle"
+                      r={isSelected ? en.r + 3 : en.r}
+                      fill={isSelected ? color : "white"}
+                      fillOpacity={isSelected ? 1 : 0.85}
+                      stroke={color}
+                      strokeWidth={isSelected ? 2 : 1}
+                    />
+                    {isSelected && (
+                      <text textAnchor="middle" dy={en.r + 12} fontSize={8} fill="white" fillOpacity={0.7}
+                        style={{ pointerEvents: "none", userSelect: "none" }}>
+                        {(en.entry.title ?? en.entry.text).slice(0, 20)}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </>
+          )}
+
+          {/* ── Embedding scatter plot ──────────────────────────────────── */}
+          {viewMode === "embeddings" && scaledEmbPoints.map((p) => {
+            const color = p.colorIndex >= 0 ? topicColor(p.colorIndex) : "#71717a";
+            const isSelected = selectedEmbPoint?.id === p.id;
             return (
-              <g key={node.id} transform={`translate(${node.x},${node.y})`}
+              <g key={p.id}
+                transform={`translate(${p.sx},${p.sy})`}
                 style={{ cursor: "pointer" }}
-                onClick={() => handleEntryClick(en.entry)}>
+                onClick={() => setSelectedEmbPoint(isSelected ? null : p)}>
                 <circle
-                  className="node-circle"
-                  r={isSelected ? en.r + 3 : en.r}
-                  fill={isSelected ? color : "white"}
-                  fillOpacity={isSelected ? 1 : 0.85}
-                  stroke={color}
-                  strokeWidth={isSelected ? 2 : 1}
+                  r={isSelected ? 7 : 5}
+                  fill={color}
+                  fillOpacity={isSelected ? 1 : 0.7}
+                  stroke={isSelected ? "white" : color}
+                  strokeWidth={isSelected ? 1.5 : 0}
                 />
                 {isSelected && (
-                  <text textAnchor="middle" dy={en.r + 12} fontSize={8} fill="white" fillOpacity={0.7}
+                  <text textAnchor="middle" dy={-10} fontSize={9} fill="white" fillOpacity={0.9}
                     style={{ pointerEvents: "none", userSelect: "none" }}>
-                    {(en.entry.title ?? en.entry.text).slice(0, 20)}
+                    {(p.title ?? p.text).slice(0, 24)}
                   </text>
                 )}
               </g>
@@ -426,31 +602,69 @@ export default function MindMapPage() {
         </g>
       </svg>
 
+      {/* Embedding loading overlay */}
+      {viewMode === "embeddings" && embLoading && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-zinc-950/80">
+          <RefreshCw size={22} className="text-indigo-400 animate-spin" />
+          <p className="text-xs text-zinc-400">Running UMAP on embeddings…</p>
+        </div>
+      )}
+
+      {viewMode === "embeddings" && embError && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
+          <p className="text-sm text-red-400">{embError}</p>
+          <button onClick={loadEmbeddings} className="text-xs text-zinc-400 hover:text-white underline">Retry</button>
+        </div>
+      )}
+
       {/* Legend */}
-      <Legend
-        topics={topicsToRender}
-        expanded={expandedTopic}
-        onTopicClick={handleTopicClick}
-      />
+      {viewMode === "topics" && data && (
+        <Legend
+          topics={topicsToRender}
+          expanded={expandedTopic}
+          onTopicClick={handleTopicClick}
+        />
+      )}
+      {viewMode === "embeddings" && embTopics.length > 0 && (
+        <EmbeddingLegend topics={embTopics} />
+      )}
 
       {/* Stats bar */}
       <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-white/10 backdrop-blur-sm border border-white/10 rounded-full px-4 py-1.5 flex items-center gap-4 text-xs text-zinc-300">
-        <span>{data?.totalEntries ?? 0} entries</span>
-        <span>·</span>
-        <span>{data?.topics.length ?? 0} topics</span>
-        {expandedTopic && <>
-          <span>·</span>
-          <span className="text-indigo-300">Showing: {expandedTopic}</span>
-          <button onClick={() => setExpandedTopic(null)} className="text-zinc-400 hover:text-white ml-1"><X size={11} /></button>
-        </>}
-        <button onClick={load} className="text-zinc-400 hover:text-white ml-1">
-          <RefreshCw size={11} />
-        </button>
+        {viewMode === "topics" ? (
+          <>
+            <span>{data?.totalEntries ?? 0} entries</span>
+            <span>·</span>
+            <span>{data?.topics.length ?? 0} topics</span>
+            {expandedTopic && <>
+              <span>·</span>
+              <span className="text-indigo-300">Showing: {expandedTopic}</span>
+              <button onClick={() => setExpandedTopic(null)} className="text-zinc-400 hover:text-white ml-1"><X size={11} /></button>
+            </>}
+            <button onClick={loadTopics} className="text-zinc-400 hover:text-white ml-1">
+              <RefreshCw size={11} />
+            </button>
+          </>
+        ) : (
+          <>
+            <span>{embData?.points.length ?? 0} entries</span>
+            <span>·</span>
+            <span>{embTopics.length} topics</span>
+            <span>·</span>
+            <span className="text-indigo-300">UMAP projection</span>
+            <button onClick={loadEmbeddings} className="text-zinc-400 hover:text-white ml-1">
+              <RefreshCw size={11} />
+            </button>
+          </>
+        )}
       </div>
 
-      {/* Entry detail panel */}
-      {selectedEntry && (
+      {/* Detail panels */}
+      {viewMode === "topics" && selectedEntry && (
         <EntryPanel entry={selectedEntry} onClose={() => setSelectedEntry(null)} />
+      )}
+      {viewMode === "embeddings" && selectedEmbPoint && (
+        <EmbeddingPanel point={selectedEmbPoint} onClose={() => setSelectedEmbPoint(null)} />
       )}
     </div>
   );
