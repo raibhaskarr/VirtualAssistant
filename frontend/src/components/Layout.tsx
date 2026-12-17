@@ -2,33 +2,23 @@ import { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
   Ticket,
-  Zap,
   Rocket,
   Bot,
-  PenLine,
-  Search,
   FolderGit2,
   ChevronLeft,
   ChevronRight,
   LogOut,
   LayoutDashboard,
-  GitPullRequest,
-  Network,
 } from "lucide-react";
 import { clearToken, getStoredUser } from "../api";
 import { cn } from "../lib/utils";
 
 const NAV = [
-  { label: "Dashboard",    href: "/",             Icon: LayoutDashboard },
-  { label: "Issues",       href: "/tickets",      Icon: Ticket          },
-  { label: "Pull Requests",href: "/prs",          Icon: GitPullRequest  },
-  { label: "Agent Queue",  href: "/agent-queue",  Icon: Bot             },
-  { label: "Deployments",  href: "/deployments",  Icon: Rocket          },
-  { label: "Projects",     href: "/projects",     Icon: FolderGit2      },
-  { label: "Overview",     href: "/mind-map",     Icon: Network         },
-  { label: "Signals",      href: "/signals",      Icon: Zap             },
-  { label: "Capture",      href: "/capture",      Icon: PenLine         },
-  { label: "Search",       href: "/search",       Icon: Search          },
+  { label: "Dashboard",   href: "/",            Icon: LayoutDashboard },
+  { label: "Issues",      href: "/tickets",     Icon: Ticket          },
+  { label: "Agent Queue", href: "/agent-queue", Icon: Bot             },
+  { label: "Deployments", href: "/deployments", Icon: Rocket          },
+  { label: "Projects",    href: "/projects",    Icon: FolderGit2      },
 ];
 
 export default function Layout({ children }: { children: React.ReactNode }) {
