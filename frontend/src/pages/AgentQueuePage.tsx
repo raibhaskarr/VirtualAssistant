@@ -282,9 +282,14 @@ function PrPanel({ task }: { task: AgentTask }) {
 
 // ── Conversation turn (agent response) ────────────────────────────────────────
 
-function AgentTurn({ run, task, onResume }: { run: AgentRun; task: AgentTask; onResume?: () => void }) {
+function AgentTurn({ run, onResume }: { run: AgentRun; task: AgentTask; onResume?: () => void }) {
   const isRunning = run.status === "RUNNING" || run.status === "PENDING";
+  const isPlan = run.phase === "plan";
   const isReview = run.phase === "review";
+  const phaseLabel = isPlan ? "Analysis" : isReview ? "Code Review" : "Implement";
+  const phaseCls = isPlan ? "bg-amber-50 text-amber-700" : isReview ? "bg-purple-50 text-purple-600" : "bg-emerald-50 text-emerald-700";
+  const avatarCls = isPlan ? "bg-amber-100" : isReview ? "bg-purple-100" : "bg-indigo-100";
+  const iconCls = isPlan ? "text-amber-600" : isReview ? "text-purple-600" : "text-indigo-600";
   const { result, steps } = parseClaudeOutput(run.stdout);
   const [traceOpen, setTraceOpen] = useState(isRunning);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -303,16 +308,16 @@ function AgentTurn({ run, task, onResume }: { run: AgentRun; task: AgentTask; on
   return (
     <div className="flex gap-3">
       {/* Avatar */}
-      <div className={cn("w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5", isReview ? "bg-purple-100" : "bg-indigo-100")}>
-        <Bot size={14} className={isReview ? "text-purple-600" : "text-indigo-600"} />
+      <div className={cn("w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5", avatarCls)}>
+        <Bot size={14} className={iconCls} />
       </div>
 
       <div className="flex-1 min-w-0 space-y-2">
         {/* Header */}
         <div className="flex items-center gap-2 flex-wrap">
           <AgentBadge agent={run.agent as AgentName} />
-          <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", isReview ? "bg-purple-50 text-purple-600" : "bg-zinc-100 text-zinc-600")}>
-            {isReview ? "Code Review" : "Implement"}
+          <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", phaseCls)}>
+            {phaseLabel}
           </span>
           <StatusBadge status={run.status} />
           {isRunning && <RefreshCw size={11} className="text-blue-400 animate-spin" />}
@@ -357,13 +362,8 @@ function AgentTurn({ run, task, onResume }: { run: AgentRun; task: AgentTask; on
         {/* Changed files */}
         {run.changedFiles.length > 0 && <ChangedFiles files={run.changedFiles} />}
 
-        {/* PR */}
+        {/* PR link if already created */}
         {run.prUrl && <PrPill url={run.prUrl} />}
-
-        {/* Manual PR creation (last succeeded implement run on the task) */}
-        {run.status === "SUCCEEDED" && run.phase === "implement" && !run.prUrl && (
-          <PrPanel task={task} />
-        )}
       </div>
     </div>
   );
@@ -582,14 +582,19 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
   const [implementing, setImplementing] = useState(false);
+  const [requestingReview, setRequestingReview] = useState(false);
   const [resuming, setResuming] = useState<string | null>(null);
-  const [reviewMode, setReviewMode] = useState(false);
+  const [feedbackMode, setFeedbackMode] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const isActive = task.status === "RUNNING" || task.status === "PENDING";
+  const isDone = !isActive;
   const hasSession = task.runs.some((r) => r.sessionId);
-  const canReply = !isActive && hasSession;
+  const planSucceeded = task.runs.some((r) => r.phase === "plan" && r.status === "SUCCEEDED");
+  const implementSucceeded = task.runs.some((r) => r.phase === "implement" && r.status === "SUCCEEDED");
+  // Use approveAgentTask when there's a plan run but no implement run yet (creates fresh implement run with write tools)
+  const shouldApprove = planSucceeded && !implementSucceeded;
 
   useEffect(() => {
     if (!isActive) return;
@@ -620,7 +625,7 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     if (!msg || sending) return;
     setSending(true);
     setReplyText("");
-    setReviewMode(false);
+    setFeedbackMode(false);
     try {
       const { task: updated } = await api.sendAgentMessage(task.id, msg);
       onTaskUpdated(updated);
@@ -634,11 +639,34 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     if (implementing) return;
     setImplementing(true);
     try {
-      const { task: updated } = await api.sendAgentMessage(task.id, "Looks good. Please go ahead and implement this.");
+      const { task: updated } = shouldApprove
+        ? await api.approveAgentTask(task.id)
+        : await api.sendAgentMessage(task.id, "Looks good. Please go ahead and implement this.");
       onTaskUpdated(updated);
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to start implementation");
     } finally { setImplementing(false); }
+  };
+
+  const handleCodeReview = async () => {
+    if (requestingReview) return;
+    setRequestingReview(true);
+    try {
+      const primaryAgent = (task.runs[0]?.agent ?? "claude-code") as AgentName;
+      const { task: reviewTask } = await api.createAgentTask({
+        title: `Review: ${task.title}`,
+        description: `Perform a code review on the changes made in task #${task.number}.\n\nOriginal task:\n${task.description}`,
+        repoPath: task.repoPath || undefined,
+        agents: [primaryAgent],
+        phase: "review",
+        ...(task.githubIssueNumber ? { githubIssueNumber: task.githubIssueNumber } : {}),
+        ...(task.githubIssueUrl ? { githubIssueUrl: task.githubIssueUrl } : {}),
+        ...(task.githubRepo ? { githubRepo: task.githubRepo } : {}),
+      });
+      onTaskUpdated(reviewTask);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to request code review");
+    } finally { setRequestingReview(false); }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -732,30 +760,47 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
       </div>
 
       {/* Action area */}
-      <div className="shrink-0 border-t border-zinc-200 bg-white px-4 py-3">
-        {canReply ? (
-          <div className="space-y-2">
-            {/* Primary actions */}
-            {!reviewMode && (
-              <div className="flex gap-2">
+      <div className="shrink-0 border-t border-zinc-200 bg-white px-4 py-3 space-y-2">
+        {isActive ? (
+          <p className="text-xs text-zinc-400 text-center py-1">Agent is working… you can reply once it's done</p>
+        ) : isDone ? (
+          <>
+            {/* PR panel — always visible after implement succeeds */}
+            {implementSucceeded && <PrPanel task={task} />}
+
+            {/* Three primary actions */}
+            {!feedbackMode && (
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   onClick={handleImplement}
                   disabled={implementing}
-                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors"
+                  className="flex flex-col items-center gap-1 px-2 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-xl text-xs font-medium transition-colors"
                 >
-                  {implementing ? <RefreshCw size={14} className="animate-spin" /> : <Wrench size={14} />}
+                  {implementing ? <RefreshCw size={13} className="animate-spin" /> : <Wrench size={13} />}
                   Implement
                 </button>
                 <button
-                  onClick={() => { setReviewMode(true); setTimeout(() => textareaRef.current?.focus(), 50); }}
-                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 text-zinc-700 rounded-xl text-sm font-medium transition-colors"
+                  onClick={handleCodeReview}
+                  disabled={requestingReview || !task.repoPath}
+                  className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors"
                 >
-                  <Send size={14} /> Review Plan
+                  {requestingReview ? <RefreshCw size={13} className="animate-spin" /> : <Code2 size={13} />}
+                  Review Code
+                </button>
+                <button
+                  onClick={() => { setFeedbackMode(true); setTimeout(() => textareaRef.current?.focus(), 50); }}
+                  disabled={!hasSession}
+                  className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors"
+                  title={!hasSession ? "No session to continue" : undefined}
+                >
+                  <Send size={13} />
+                  Feedback
                 </button>
               </div>
             )}
-            {/* Review / feedback input */}
-            {reviewMode && (
+
+            {/* Feedback input */}
+            {feedbackMode && (
               <div className="flex gap-2 items-end">
                 <textarea
                   ref={textareaRef}
@@ -775,7 +820,7 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
                     {sending ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
                   </button>
                   <button
-                    onClick={() => { setReviewMode(false); setReplyText(""); }}
+                    onClick={() => { setFeedbackMode(false); setReplyText(""); }}
                     className="flex items-center justify-center px-3 py-1.5 text-xs text-zinc-400 hover:text-zinc-600 border border-zinc-200 rounded-xl transition-colors"
                   >
                     <X size={12} />
@@ -783,11 +828,7 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
                 </div>
               </div>
             )}
-          </div>
-        ) : isActive ? (
-          <p className="text-xs text-zinc-400 text-center py-1">Agent is working… you can reply once it's done</p>
-        ) : !hasSession ? (
-          <p className="text-xs text-zinc-400 text-center py-1">No session captured — start a new task to continue</p>
+          </>
         ) : null}
       </div>
     </div>
