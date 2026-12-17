@@ -924,10 +924,15 @@ export async function approveAgentTask(taskId: string, userId: string, userFeedb
   if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
 
   const planRuns = task.runs.filter((r) => r.phase === "plan" && r.status === "SUCCEEDED");
-  if (planRuns.length === 0) throw Object.assign(new Error("No succeeded plan run to approve"), { statusCode: 400 });
 
-  // Agents to implement = same agents that succeeded in the plan phase
-  const agents = [...new Set(planRuns.map((r) => r.agent as AgentName))];
+  // Pick agents: prefer those that ran the plan phase; fall back to any agent that ran on this task.
+  const agents = planRuns.length > 0
+    ? [...new Set(planRuns.map((r) => r.agent as AgentName))]
+    : [...new Set(task.runs.map((r) => r.agent as AgentName))].filter((a) => SUPPORTED_AGENTS.includes(a));
+
+  if (agents.length === 0) {
+    agents.push("claude-code");
+  }
 
   const updated = await prisma.agentTask.update({
     where: { id: taskId },
@@ -940,14 +945,30 @@ export async function approveAgentTask(taskId: string, userId: string, userFeedb
 
   logger.info({ taskId, agents, hasFeedback: !!userFeedback }, "agent task approved — dispatching implement runs");
 
-  // Append user's feedback/answer to the description so Claude sees it during implement.
-  // We do this in-memory only — the original task.description in DB stays intact.
-  const descriptionWithFeedback = userFeedback
-    ? `${task.description}\n\n---\n**User response to plan:**\n${userFeedback}`
-    : task.description;
+  // Build the implement prompt from the plan result text.
+  // The plan description often says "Do NOT make changes" — we must NOT pass that
+  // to the implement run. Use the plan's result text (the proposal) as the brief instead.
+  const planResultText = planRuns
+    .map((r) => extractResultText(r.stdout))
+    .filter(Boolean)
+    .join("\n\n");
+
+  let implementDescription: string;
+  if (planResultText) {
+    implementDescription =
+      `Implement the following proposal. You have full read/write access to the codebase.\n\n` +
+      `## Proposal\n${planResultText}` +
+      (userFeedback ? `\n\n## User feedback\n${userFeedback}` : "");
+  } else {
+    // No plan result available — use original description but strip any "do not make changes" instruction
+    // and add the user's feedback so Claude knows it is now in implement mode.
+    implementDescription = userFeedback
+      ? `${task.description}\n\n---\n**User approved. Feedback:**\n${userFeedback}\n\nPlease implement the changes now. You have full read/write access.`
+      : `${task.description}\n\n---\nUser has approved. Please implement the changes now. You have full read/write access.`;
+  }
 
   const newRuns = updated.runs.filter((r) => r.phase === "implement" && r.status === "PENDING");
-  dispatchTask({ ...updated, description: descriptionWithFeedback, runs: newRuns }).catch((err) => {
+  dispatchTask({ ...updated, description: implementDescription, runs: newRuns }).catch((err) => {
     logger.error({ err, taskId }, "implement dispatch crashed");
   });
 

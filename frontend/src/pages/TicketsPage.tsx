@@ -517,10 +517,7 @@ function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
                             onClick={async () => {
                               setImplementingTask((p) => ({ ...p, [task.id]: true }));
                               try {
-                                const hasPlanRun = task.runs.some((r) => r.phase === "plan" && r.status === "SUCCEEDED");
-                                const { task: updated } = hasPlanRun
-                                  ? await api.approveAgentTask(task.id)
-                                  : await api.sendAgentMessage(task.id, "Looks good. Please go ahead and implement this.");
+                                const { task: updated } = await api.approveAgentTask(task.id);
                                 setTasks((prev) => prev.map((t) => t.id === updated.id ? updated : t));
                               } catch (err) {
                                 alert(err instanceof Error ? err.message : "Failed");

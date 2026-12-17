@@ -591,10 +591,7 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
   const isActive = task.status === "RUNNING" || task.status === "PENDING";
   const isDone = !isActive;
   const hasSession = task.runs.some((r) => r.sessionId);
-  const planSucceeded = task.runs.some((r) => r.phase === "plan" && r.status === "SUCCEEDED");
   const implementSucceeded = task.runs.some((r) => r.phase === "implement" && r.status === "SUCCEEDED");
-  // Use approveAgentTask when there's a plan run but no implement run yet (creates fresh implement run with write tools)
-  const shouldApprove = planSucceeded && !implementSucceeded;
 
   useEffect(() => {
     if (!isActive) return;
@@ -639,9 +636,10 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     if (implementing) return;
     setImplementing(true);
     try {
-      const { task: updated } = shouldApprove
-        ? await api.approveAgentTask(task.id)
-        : await api.sendAgentMessage(task.id, "Looks good. Please go ahead and implement this.");
+      // Always use approveAgentTask — it creates a fresh implement run with full
+      // write-tool access. sendAgentMessage (--resume) inherits the plan session's
+      // read-only tool set and Claude ends up unable to edit files.
+      const { task: updated } = await api.approveAgentTask(task.id);
       onTaskUpdated(updated);
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to start implementation");
