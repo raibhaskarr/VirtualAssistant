@@ -764,8 +764,17 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
           <p className="text-xs text-zinc-400 text-center py-1">Agent is working… you can reply once it's done</p>
         ) : isDone ? (
           <>
-            {/* PR panel — always visible after implement succeeds */}
+            {/* PR panel — for direct runs on this task */}
             {implementSucceeded && <PrPanel task={task} />}
+            {/* PR panels for sub-tasks (GitHub webhook tasks fan out to child tasks per repo) */}
+            {task.subTasks?.filter((sub) =>
+              sub.runs.some((r) => r.phase === "implement" && (r.status === "SUCCEEDED" || r.branchName))
+            ).map((sub) => (
+              <div key={sub.id} className="space-y-1">
+                <p className="text-xs text-zinc-400 truncate">{sub.repoPath?.split("/").pop() ?? sub.title}</p>
+                <PrPanel task={sub} />
+              </div>
+            ))}
 
             {/* Three primary actions */}
             {!feedbackMode && (
