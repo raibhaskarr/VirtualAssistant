@@ -214,7 +214,7 @@ function PrPill({ url }: { url: string }) {
 // ── PR creation panel ─────────────────────────────────────────────────────────
 
 function PrPanel({ task }: { task: AgentTask }) {
-  const implementRun = [...task.runs].reverse().find((r) => r.phase === "implement" && r.status === "SUCCEEDED");
+  const implementRun = [...task.runs].reverse().find((r) => r.phase === "implement" && (r.status === "SUCCEEDED" || r.branchName));
   const existingPrUrl = implementRun?.prUrl;
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(() => {
@@ -591,7 +591,8 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
   const isActive = task.status === "RUNNING" || task.status === "PENDING";
   const isDone = !isActive;
   const hasSession = task.runs.some((r) => r.sessionId);
-  const implementSucceeded = task.runs.some((r) => r.phase === "implement" && r.status === "SUCCEEDED");
+  // Show PR panel if any implement run has a branch (pushed), regardless of success/failure
+  const implementSucceeded = task.runs.some((r) => r.phase === "implement" && (r.status === "SUCCEEDED" || r.branchName));
 
   useEffect(() => {
     if (!isActive) return;
