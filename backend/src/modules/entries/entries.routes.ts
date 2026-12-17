@@ -3,6 +3,7 @@ import { z } from "zod";
 import { EntrySource } from "@prisma/client";
 import { requireAuth } from "../../middleware/requireAuth";
 import { captureEntry, getEntry, listRecent, search } from "./entries.service";
+import { prisma } from "../../config/prisma";
 
 export const entriesRouter = Router();
 
@@ -56,6 +57,108 @@ entriesRouter.get("/entries", async (req: Request, res: Response, next: NextFunc
     const { limit } = RecentQuerySchema.parse(req.query);
     const entries = await listRecent(limit ?? 20, req.user!.id);
     res.json({ entries });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Mind-map data: signals grouped by topic with their entries.
+// Also returns uncategorized entries (those with no signals).
+entriesRouter.get("/mindmap-data", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+
+    const entrySelect = {
+      id: true,
+      title: true,
+      text: true,
+      tags: true,
+      source: true,
+      createdAt: true,
+      updatedAt: true,
+    } as const;
+
+    // Fetch all signals with their linked entries
+    const signals = await prisma.signal.findMany({
+      where: { userId },
+      select: {
+        topic: true,
+        confidence: true,
+        urgency: true,
+        notes: true,
+        entryId: true,
+        entry: { select: entrySelect },
+      },
+      orderBy: { confidence: "desc" },
+    });
+
+    // Group by topic; keep the highest-confidence signal per (topic, entry) pair
+    const topicMap = new Map<string, Map<string, {
+      entry: typeof signals[0]["entry"];
+      confidence: number;
+      urgency: number;
+    }>>();
+
+    for (const sig of signals) {
+      if (!sig.entry) continue;
+      if (!topicMap.has(sig.topic)) topicMap.set(sig.topic, new Map());
+      const entriesForTopic = topicMap.get(sig.topic)!;
+      const existing = entriesForTopic.get(sig.entryId);
+      if (!existing || existing.confidence < sig.confidence) {
+        entriesForTopic.set(sig.entryId, {
+          entry: sig.entry,
+          confidence: sig.confidence,
+          urgency: sig.urgency,
+        });
+      }
+    }
+
+    const signalledEntryIds = new Set(signals.map((s) => s.entryId));
+
+    // Uncategorized: entries with no signals (capped at 200 for payload size)
+    const uncategorizedRaw = await prisma.entry.findMany({
+      where: { userId, id: { notIn: [...signalledEntryIds] } },
+      select: entrySelect,
+      orderBy: { createdAt: "desc" },
+      take: 200,
+    });
+
+    const topics = [...topicMap.entries()]
+      .map(([name, entryMap]) => ({
+        name,
+        entryCount: entryMap.size,
+        entries: [...entryMap.values()]
+          .sort((a, b) => b.confidence - a.confidence)
+          .slice(0, 50) // top 50 per topic for payload size
+          .map(({ entry, confidence, urgency }) => ({
+            id: entry!.id,
+            title: entry!.title,
+            text: entry!.text.slice(0, 300), // truncate for payload
+            tags: entry!.tags,
+            source: entry!.source,
+            createdAt: entry!.createdAt,
+            confidence,
+            urgency,
+          })),
+      }))
+      .sort((a, b) => b.entryCount - a.entryCount);
+
+    const uncategorized = uncategorizedRaw.map((e) => ({
+      id: e.id,
+      title: e.title,
+      text: e.text.slice(0, 300),
+      tags: e.tags,
+      source: e.source,
+      createdAt: e.createdAt,
+      confidence: 0,
+      urgency: 0,
+    }));
+
+    res.json({
+      topics,
+      uncategorized: { entryCount: uncategorized.length, entries: uncategorized.slice(0, 50) },
+      totalEntries: signalledEntryIds.size + uncategorized.length,
+    });
   } catch (err) {
     next(err);
   }

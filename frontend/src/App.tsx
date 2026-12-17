@@ -9,6 +9,7 @@ import SearchPage from "./pages/SearchPage";
 import TasksPage from "./pages/TasksPage";
 import TicketsPage from "./pages/TicketsPage";
 import PrsPage from "./pages/PrsPage";
+import MindMapPage from "./pages/MindMapPage";
 import SignalsPage from "./pages/SignalsPage";
 import DeploymentsPage from "./pages/DeploymentsPage";
 import AgentQueuePage from "./pages/AgentQueuePage";
@@ -34,6 +35,7 @@ export default function App() {
         <Route path="/deployments" element={<RequireAuth><DeploymentsPage /></RequireAuth>} />
         <Route path="/agent-queue" element={<RequireAuth><AgentQueuePage /></RequireAuth>} />
         <Route path="/projects" element={<RequireAuth><ProjectsPage /></RequireAuth>} />
+        <Route path="/mind-map" element={<RequireAuth><MindMapPage /></RequireAuth>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

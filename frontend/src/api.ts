@@ -253,6 +253,29 @@ export interface GitHubPR {
   commentsCount: number;
 }
 
+export interface MindMapEntry {
+  id: string;
+  title: string | null;
+  text: string;
+  tags: string[];
+  source: string;
+  createdAt: string;
+  confidence: number;
+  urgency: number;
+}
+
+export interface MindMapTopic {
+  name: string;
+  entryCount: number;
+  entries: MindMapEntry[];
+}
+
+export interface MindMapData {
+  topics: MindMapTopic[];
+  uncategorized: { entryCount: number; entries: MindMapEntry[] };
+  totalEntries: number;
+}
+
 export const api = {
   login: (email: string, password: string) =>
     request<{ token: string; user: User }>("/auth/login", {
@@ -408,6 +431,8 @@ export const api = {
   },
 
   checkGitHubOAuth: () => request<{ available: boolean }>("/auth/github/status"),
+
+  getMindMapData: () => request<MindMapData>("/mindmap-data"),
 
   uploadImage: async (file: File): Promise<string> => {
     const token = getToken();
