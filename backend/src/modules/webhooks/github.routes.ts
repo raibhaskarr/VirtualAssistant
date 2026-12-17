@@ -6,6 +6,7 @@ import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { captureEntry } from "../entries/entries.service";
 import { getAnthropicToken } from "../../lib/anthropic-token";
+import { createAgentTask, approveAgentTask, postGitHubComment } from "../agent/agent.service";
 
 async function extractAndSaveSignals(entryId: string, userId: string, text: string, source: string) {
   const apiKey = await getAnthropicToken();
@@ -265,8 +266,101 @@ githubWebhookRouter.post("/webhooks/github", async (req: Request, res: Response)
     extractAndSaveSignals(entry.id, user.id, built.text, "github").catch((e) =>
       logger.warn({ err: e }, "webhook: background signal extraction error")
     );
+    // Fire-and-forget: agent auto-trigger for issue assignment and /approve comments
+    handleAgentTrigger(event, payload, user.id).catch((e) =>
+      logger.warn({ err: e }, "webhook: agent trigger error")
+    );
   } catch (err) {
     logger.error({ err, event }, "GitHub webhook: captureEntry failed");
     res.status(500).json({ error: "internal error" });
   }
 });
+
+async function handleAgentTrigger(event: string, payload: Payload, userId: string): Promise<void> {
+  const assigneeLogin = env.GITHUB_ASSIGNEE_LOGIN;
+  if (!assigneeLogin) return;
+
+  if (event === "issues" && String(payload.action) === "assigned") {
+    const issue = payload.issue as Payload;
+    const assignee = payload.assignee as Payload | undefined;
+    if (String(assignee?.login) !== assigneeLogin) return;
+
+    const repoFullName = repo(payload);
+    const issueNumber = issue.number as number;
+    const issueUrl = String(issue.html_url ?? "");
+    const issueTitle = String(issue.title ?? "");
+    const issueBody = String(issue.body ?? "").slice(0, 4000);
+
+    logger.info({ repoFullName, issueNumber, assigneeLogin }, "webhook: issue assigned — starting plan agent task");
+
+    const planPrompt =
+      `You are a software engineering assistant. A GitHub issue has been assigned to you for review and implementation planning.\n\n` +
+      `Issue: #${issueNumber} - ${issueTitle}\n` +
+      `Repository: ${repoFullName}\n` +
+      `URL: ${issueUrl}\n\n` +
+      `Description:\n${issueBody || "(No description provided)"}\n\n` +
+      `Your task:\n` +
+      `1. Explore the codebase to understand the relevant code\n` +
+      `2. Understand what the issue is asking for\n` +
+      `3. Generate a detailed implementation proposal including:\n` +
+      `   - What needs to be changed and why\n` +
+      `   - Which files are likely affected\n` +
+      `   - Your implementation approach\n` +
+      `   - Any risks or considerations\n\n` +
+      `Do NOT make any code changes. Only analyze and propose. Your proposal will be posted as a GitHub comment for review and approval.`;
+
+    await postGitHubComment(repoFullName, issueNumber,
+      `🤖 **VA Agent**: Issue assigned — starting analysis. I'll post an implementation proposal shortly.`
+    );
+
+    await createAgentTask({
+      userId,
+      title: `Plan: ${repoFullName}#${issueNumber}: ${issueTitle}`,
+      description: planPrompt,
+      repoPath: `https://github.com/${repoFullName}`,
+      agents: ["claude-code"],
+      phase: "plan",
+      githubIssueNumber: issueNumber,
+      githubIssueUrl: issueUrl,
+      githubRepo: repoFullName,
+    });
+  } else if (event === "issue_comment" && String(payload.action) === "created") {
+    const comment = payload.comment as Payload;
+    const commentBody = String(comment.body ?? "").trim();
+    const senderLogin = String((payload.sender as Payload)?.login ?? "");
+
+    if (!commentBody.startsWith("/approve") || senderLogin !== assigneeLogin) return;
+
+    const issue = payload.issue as Payload;
+    const repoFullName = repo(payload);
+    const issueNumber = issue.number as number;
+    const userFeedback = commentBody.slice("/approve".length).trim() || undefined;
+
+    // Find the most recent plan task with a succeeded run for this issue
+    const planTask = await prisma.agentTask.findFirst({
+      where: {
+        userId,
+        githubIssueNumber: issueNumber,
+        githubRepo: repoFullName,
+        runs: { some: { phase: "plan", status: "SUCCEEDED" } },
+      } as never,
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (!planTask) {
+      logger.warn({ repoFullName, issueNumber }, "webhook: /approve comment but no succeeded plan task found");
+      await postGitHubComment(repoFullName, issueNumber,
+        `🤖 **VA Agent**: No completed plan found for this issue. Please wait for the planning phase to finish before approving.`
+      );
+      return;
+    }
+
+    logger.info({ taskId: planTask.id, repoFullName, issueNumber, userFeedback }, "webhook: /approve — dispatching implement task");
+
+    await postGitHubComment(repoFullName, issueNumber,
+      `🤖 **VA Agent**: Implementation approved!${userFeedback ? ` Feedback noted: "${userFeedback}".` : ""} Starting implementation — I'll create a PR when done.`
+    );
+
+    await approveAgentTask(planTask.id, userId, userFeedback);
+  }
+}

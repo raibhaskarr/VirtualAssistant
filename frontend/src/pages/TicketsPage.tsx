@@ -459,6 +459,11 @@ function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
                   <Bot size={12} className={cn("shrink-0", isRunning ? "text-blue-500 animate-pulse" : "text-zinc-400")} />
                   <span className="text-xs font-mono text-zinc-400 shrink-0">{taskLabel(task)}</span>
                   <span className="text-xs text-zinc-700 flex-1 truncate font-medium">{task.title}</span>
+                  {task.runs.some((r) => r.phase === "plan") && !task.runs.some((r) => r.phase === "implement") && (
+                    <span className="text-xs font-medium px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
+                      Proposal
+                    </span>
+                  )}
                   {hasSubTasks && (
                     <span className="flex items-center gap-0.5 text-xs font-medium px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600 shrink-0">
                       <Layers size={9} /> Project
@@ -512,7 +517,10 @@ function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
                             onClick={async () => {
                               setImplementingTask((p) => ({ ...p, [task.id]: true }));
                               try {
-                                const { task: updated } = await api.sendAgentMessage(task.id, "Looks good. Please go ahead and implement this.");
+                                const hasPlanRun = task.runs.some((r) => r.phase === "plan" && r.status === "SUCCEEDED");
+                                const { task: updated } = hasPlanRun
+                                  ? await api.approveAgentTask(task.id)
+                                  : await api.sendAgentMessage(task.id, "Looks good. Please go ahead and implement this.");
                                 setTasks((prev) => prev.map((t) => t.id === updated.id ? updated : t));
                               } catch (err) {
                                 alert(err instanceof Error ? err.message : "Failed");

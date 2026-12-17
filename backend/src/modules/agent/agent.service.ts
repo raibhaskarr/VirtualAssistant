@@ -762,7 +762,7 @@ function extractResultText(stdout: string): string | null {
   return null;
 }
 
-async function postGitHubComment(repo: string, issueNumber: number, body: string): Promise<void> {
+export async function postGitHubComment(repo: string, issueNumber: number, body: string): Promise<void> {
   const token = process.env["GITHUB_TOKEN"];
   if (!token) return;
   await fetch(`https://api.github.com/repos/${repo}/issues/${issueNumber}/comments`, {
