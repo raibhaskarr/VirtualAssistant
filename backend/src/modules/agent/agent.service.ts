@@ -444,6 +444,13 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
         `3. Suggestions for improvement\n` +
         `4. Overall assessment (approve / request changes)\n\n` +
         `Task: ${task.description}`;
+    } else if (phase === "implement") {
+      // Always append a commit instruction so Claude doesn't stop and ask — it's non-interactive.
+      if (!taskPrompt.includes("git add -A && git commit")) {
+        taskPrompt +=
+          `\n\nYou are running non-interactively. Do NOT ask for confirmation at any point. ` +
+          `After making all code changes, immediately run \`git add -A && git commit -m "implement: <brief description>"\` without asking.`;
+      }
     }
 
     const allowedTools =
@@ -976,18 +983,24 @@ export async function approveAgentTask(taskId: string, userId: string, userFeedb
     .filter(Boolean)
     .join("\n\n");
 
+  const commitInstruction =
+    `\n\n## Important\n` +
+    `- You are running in a non-interactive agent. Do NOT ask for confirmation at any point.\n` +
+    `- After making all code changes, run \`git add -A && git commit -m "implement: <brief description>"\` immediately. Do not ask whether to commit — just do it.`;
+
   let implementDescription: string;
   if (planResultText) {
     implementDescription =
       `Implement the following proposal. You have full read/write access to the codebase.\n\n` +
       `## Proposal\n${planResultText}` +
-      (userFeedback ? `\n\n## User feedback\n${userFeedback}` : "");
+      (userFeedback ? `\n\n## User feedback\n${userFeedback}` : "") +
+      commitInstruction;
   } else {
     // No plan result available — use original description but strip any "do not make changes" instruction
     // and add the user's feedback so Claude knows it is now in implement mode.
     implementDescription = userFeedback
-      ? `${task.description}\n\n---\n**User approved. Feedback:**\n${userFeedback}\n\nPlease implement the changes now. You have full read/write access.`
-      : `${task.description}\n\n---\nUser has approved. Please implement the changes now. You have full read/write access.`;
+      ? `${task.description}\n\n---\n**User approved. Feedback:**\n${userFeedback}\n\nPlease implement the changes now. You have full read/write access.${commitInstruction}`
+      : `${task.description}\n\n---\nUser has approved. Please implement the changes now. You have full read/write access.${commitInstruction}`;
   }
 
   const newRuns = updated.runs.filter((r) => r.phase === "implement" && r.status === "PENDING");
