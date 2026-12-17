@@ -395,9 +395,9 @@ export default function MindMapPage() {
 
   useEffect(() => {
     if (!svgRef.current || viewMode !== "topics") return;
+    // Only attach drag — no data join needed; React sets __data__ separately
     d3.select(svgRef.current)
       .selectAll<Element, SimNode>("circle.node-circle")
-      .data(nodes, (d) => d.id)
       .call(makeDrag() as unknown as (selection: d3.Selection<Element, SimNode, SVGSVGElement, unknown>) => void);
   });
 
