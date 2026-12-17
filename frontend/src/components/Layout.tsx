@@ -25,7 +25,7 @@ const NAV = [
   { label: "Agent Queue",  href: "/agent-queue",  Icon: Bot             },
   { label: "Deployments",  href: "/deployments",  Icon: Rocket          },
   { label: "Projects",     href: "/projects",     Icon: FolderGit2      },
-  { label: "Mind Map",     href: "/mind-map",     Icon: Network         },
+  { label: "Overview",     href: "/mind-map",     Icon: Network         },
   { label: "Signals",      href: "/signals",      Icon: Zap             },
   { label: "Capture",      href: "/capture",      Icon: PenLine         },
   { label: "Search",       href: "/search",       Icon: Search          },
