@@ -2,8 +2,28 @@ import { createApp } from "./app";
 import { env } from "./config/env";
 import { logger } from "./config/logger";
 import { ensureVectorSchema } from "./modules/entries/ai.service";
+import { prisma } from "./config/prisma";
 
 async function main() {
+  // On startup, any tasks/runs left in RUNNING or PENDING state are orphaned —
+  // the subprocess was killed when the server last stopped. Mark them FAILED so
+  // the UI doesn't show them as forever-running.
+  try {
+    const { count: runsFixed } = await prisma.agentRun.updateMany({
+      where: { status: { in: ["RUNNING", "PENDING"] } },
+      data: { status: "FAILED", error: "Server restarted while run was in progress." },
+    });
+    const { count: tasksFixed } = await prisma.agentTask.updateMany({
+      where: { status: { in: ["RUNNING", "PENDING"] } },
+      data: { status: "FAILED" },
+    });
+    if (runsFixed + tasksFixed > 0) {
+      logger.info({ runsFixed, tasksFixed }, "startup: marked orphaned tasks/runs as FAILED");
+    }
+  } catch (err) {
+    logger.warn({ err }, "startup: could not clean up orphaned tasks");
+  }
+
   // Dev-convenience: create the vector table + indexes if missing. Idempotent. In production,
   // run the same statements from a migration tool and skip this call.
   if (env.NODE_ENV !== "production") {
