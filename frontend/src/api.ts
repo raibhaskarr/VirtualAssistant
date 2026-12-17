@@ -232,6 +232,27 @@ export interface GitHubIssue {
   commentsCount: number;
 }
 
+export interface GitHubPR {
+  number: number;
+  title: string;
+  body: string | null;
+  state: "open" | "closed" | "merged";
+  draft: boolean;
+  htmlUrl: string;
+  repo: string;
+  repoName: string;
+  head: { ref: string; sha: string };
+  base: { ref: string };
+  labels: { name: string; color: string }[];
+  assignees: { login: string; avatarUrl: string }[];
+  requestedReviewers: { login: string; avatarUrl: string }[];
+  user: { login: string; avatarUrl: string };
+  reviewState: "APPROVED" | "CHANGES_REQUESTED" | "PENDING" | null;
+  createdAt: string;
+  updatedAt: string;
+  commentsCount: number;
+}
+
 export const api = {
   login: (email: string, password: string) =>
     request<{ token: string; user: User }>("/auth/login", {
@@ -377,6 +398,32 @@ export const api = {
   },
   listAgentTasksByGitHubIssue: (issueUrl: string) =>
     request<{ tasks: AgentTask[] }>(`/agent/tasks/by-github-issue?issueUrl=${encodeURIComponent(issueUrl)}`),
+
+  listGitHubPrs: (params?: { repo?: string; limit?: number }) => {
+    const p = new URLSearchParams();
+    if (params?.repo) p.set("repo", params.repo);
+    if (params?.limit) p.set("limit", String(params.limit));
+    const qs = p.toString();
+    return request<{ prs: GitHubPR[] }>(`/github/prs${qs ? `?${qs}` : ""}`);
+  },
+
+  checkGitHubOAuth: () => request<{ available: boolean }>("/auth/github/status"),
+
+  uploadImage: async (file: File): Promise<string> => {
+    const token = getToken();
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${BASE}/uploads`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({})) as { error?: string };
+      throw new Error(body.error ?? `HTTP ${res.status}`);
+    }
+    return ((await res.json()) as { url: string }).url;
+  },
 
   // Projects
   listProjects: () => request<{ projects: Project[] }>("/projects"),

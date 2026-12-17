@@ -3,9 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { api, type GitHubIssue, type AgentTask, type AgentName } from "../api";
 import { cn } from "../lib/utils";
 import {
-  Bot, RefreshCw, Terminal, ChevronRight, CheckCircle, GitPullRequest,
+  Bot, RefreshCw, Terminal, ChevronDown, ChevronRight, CheckCircle, GitPullRequest,
   ExternalLink, Layers, SearchCode, Send, Wrench, X, Tag, User,
-  MessageSquare, GitBranch, AlertCircle, Search, Filter, Plus,
+  MessageSquare, GitBranch, AlertCircle, Search, Filter, Plus, Paperclip,
 } from "lucide-react";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -32,6 +32,101 @@ function extractAgentResult(stdout: string): string | null {
     } catch { /* skip */ }
   }
   return null;
+}
+
+// ── Inline log parsing ────────────────────────────────────────────────────────
+
+type Step =
+  | { kind: "text"; text: string }
+  | { kind: "tool_call"; toolName: string; primary: string }
+  | { kind: "tool_result"; output: string; toolUseId: string }
+  | { kind: "result"; text: string };
+
+function parseSteps(stdout: string): Step[] {
+  const steps: Step[] = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const ev = JSON.parse(line) as Record<string, unknown>;
+      const type = ev.type as string | undefined;
+      if (type === "result") {
+        const text = typeof ev.result === "string" ? ev.result : typeof ev.subtype === "string" ? ev.subtype : "";
+        if (text) steps.push({ kind: "result", text });
+      } else if (type === "assistant") {
+        const content = ev.message as { content?: unknown[] } | undefined;
+        const blocks = content?.content ?? (ev.content as unknown[] | undefined) ?? [];
+        for (const block of blocks as Record<string, unknown>[]) {
+          if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+            steps.push({ kind: "text", text: block.text });
+          } else if (block.type === "tool_use") {
+            const toolName = typeof block.name === "string" ? block.name : "tool";
+            const input = (block.input ?? {}) as Record<string, unknown>;
+            const primary =
+              typeof input.command === "string" ? input.command :
+              typeof input.path === "string" ? input.path :
+              typeof input.file_path === "string" ? input.file_path :
+              typeof input.query === "string" ? input.query :
+              typeof input.description === "string" ? input.description :
+              Object.values(input).find((v) => typeof v === "string") as string ?? "";
+            steps.push({ kind: "tool_call", toolName, primary });
+          }
+        }
+      } else if (type === "tool") {
+        const toolUseId = typeof ev.tool_use_id === "string" ? ev.tool_use_id : "";
+        const output = typeof ev.content === "string" ? ev.content :
+          Array.isArray(ev.content) ? (ev.content as Record<string, unknown>[]).map((c) => typeof c.text === "string" ? c.text : "").join("") :
+          typeof ev.output === "string" ? ev.output : "";
+        if (output || toolUseId) steps.push({ kind: "tool_result", output, toolUseId });
+      }
+    } catch { /* skip non-JSON lines */ }
+  }
+  return steps;
+}
+
+function StepIcon({ kind }: { kind: Step["kind"] }) {
+  if (kind === "tool_call") return <Wrench size={10} className="text-indigo-400 shrink-0 mt-0.5" />;
+  if (kind === "tool_result") return <Terminal size={10} className="text-zinc-400 shrink-0 mt-0.5" />;
+  if (kind === "result") return <CheckCircle size={10} className="text-emerald-500 shrink-0 mt-0.5" />;
+  return <MessageSquare size={10} className="text-zinc-400 shrink-0 mt-0.5" />;
+}
+
+function InlineLogView({ stdout }: { stdout: string }) {
+  const steps = parseSteps(stdout);
+  if (steps.length === 0) {
+    return (
+      <div className="px-3 pb-2">
+        <div className="bg-zinc-950 rounded-lg px-3 py-2 text-xs text-zinc-500 font-mono">No parsed steps — raw output may still be processing.</div>
+      </div>
+    );
+  }
+  return (
+    <div className="px-3 pb-2">
+      <div className="bg-zinc-950 rounded-lg overflow-y-auto max-h-64 divide-y divide-zinc-800">
+        {steps.map((step, i) => (
+          <div key={i} className="flex items-start gap-2 px-3 py-1.5">
+            <StepIcon kind={step.kind} />
+            {step.kind === "tool_call" && (
+              <div className="flex-1 min-w-0">
+                <span className="text-indigo-300 font-mono text-xs font-medium">{step.toolName}</span>
+                {step.primary && (
+                  <span className="text-zinc-400 font-mono text-xs ml-1.5 truncate block">{step.primary.length > 120 ? step.primary.slice(0, 120) + "…" : step.primary}</span>
+                )}
+              </div>
+            )}
+            {step.kind === "tool_result" && (
+              <span className="text-zinc-500 font-mono text-xs flex-1 truncate">{step.output.slice(0, 160)}{step.output.length > 160 ? "…" : ""}</span>
+            )}
+            {step.kind === "text" && (
+              <span className="text-zinc-300 text-xs flex-1 leading-relaxed whitespace-pre-wrap">{step.text.length > 300 ? step.text.slice(0, 300) + "…" : step.text}</span>
+            )}
+            {step.kind === "result" && (
+              <span className="text-emerald-400 text-xs flex-1 leading-relaxed whitespace-pre-wrap">{step.text.length > 300 ? step.text.slice(0, 300) + "…" : step.text}</span>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 const STATUS_RUN_COLOR: Record<string, string> = {
@@ -157,11 +252,30 @@ function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
   const [sendingMsg, setSendingMsg] = useState<Record<string, boolean>>({});
   const [implementingTask, setImplementingTask] = useState<Record<string, boolean>>({});
   const [creatingReview, setCreatingReview] = useState<Record<string, boolean>>({});
+  const [showLogs, setShowLogs] = useState<Record<string, boolean>>({});
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const prevStatusRef = useRef<Record<string, string>>({});
 
   const loadTasks = useCallback(async () => {
     try {
       const { tasks: t } = await api.listAgentTasksByGitHubIssue(issue.htmlUrl);
+      // Detect status transitions for notifications
+      const prev = prevStatusRef.current;
+      for (const task of t) {
+        const prevStatus = prev[task.id];
+        const wasActive = prevStatus === "RUNNING" || prevStatus === "PENDING";
+        const isNowDone = task.status === "DONE" || task.status === "FAILED";
+        if (prevStatus !== undefined && wasActive && isNowDone) {
+          if (Notification.permission === "granted") {
+            new Notification("Agent task complete", {
+              body: `${task.title} — ${task.status}`,
+              icon: "/favicon.ico",
+            });
+          }
+        }
+        prev[task.id] = task.status;
+      }
+      prevStatusRef.current = prev;
       setTasks(t);
     } catch {}
   }, [issue.htmlUrl]);
@@ -169,6 +283,10 @@ function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
   useEffect(() => {
     loadTasks();
     api.listGitHubRepos().then(({ repos: r }) => setGhRepos(r)).catch(() => {});
+    // Request notification permission once
+    if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
   }, [loadTasks]);
 
   // Poll while any task is active
@@ -468,9 +586,20 @@ function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
                   )}
 
                   <div className="flex items-center gap-2 flex-wrap">
-                    <button onClick={() => navigate("/agent-queue")} className="flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800">
-                      <Terminal size={11} /> View full logs <ChevronRight size={11} />
-                    </button>
+                    {latestRun?.stdout ? (
+                      <button
+                        onClick={() => setShowLogs((p) => ({ ...p, [task.id]: !p[task.id] }))}
+                        className="flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800"
+                      >
+                        <Terminal size={11} />
+                        {showLogs[task.id] ? "Hide logs" : "Show logs"}
+                        {showLogs[task.id] ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                      </button>
+                    ) : (
+                      <button onClick={() => navigate("/agent-queue")} className="flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800">
+                        <Terminal size={11} /> View full logs <ChevronRight size={11} />
+                      </button>
+                    )}
                     {isDone && (
                       <button
                         onClick={() => handleRequestReview(task)}
@@ -482,6 +611,10 @@ function GitHubAgentSection({ issue }: { issue: GitHubIssue }) {
                     )}
                   </div>
                 </div>
+
+                {showLogs[task.id] && latestRun?.stdout && (
+                  <InlineLogView stdout={latestRun.stdout} />
+                )}
 
                 {isDone && hasImplementSuccess && <TaskPrPanel task={task} />}
               </div>
@@ -616,24 +749,41 @@ function CreateIssuePanel({ repos, onCreated, onClose }: {
   const [form, setForm] = useState({ repo: repos[0] ?? "", title: "", body: "" });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
 
   const sel = "w-full border border-zinc-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300";
+
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null;
+    setImageFile(file);
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (ev) => setImagePreview(ev.target?.result as string ?? null);
+      reader.readAsDataURL(file);
+    } else {
+      setImagePreview(null);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.repo || !form.title.trim()) return;
     setSubmitting(true); setError("");
     try {
+      const bodyWithImage = imageFile
+        ? `${form.body.trim()}\n\n[Image attached: ${imageFile.name}]`.trimStart()
+        : form.body.trim() || undefined;
       const { issue: created } = await api.createGitHubIssue({
         repo: form.repo,
         title: form.title.trim(),
-        body: form.body.trim() || undefined,
+        body: bodyWithImage,
       });
       // Build a minimal GitHubIssue so we can select it immediately
       onCreated({
         number: created.number,
         title: created.title,
-        body: form.body.trim() || null,
+        body: bodyWithImage ?? null,
         state: "open",
         htmlUrl: created.htmlUrl,
         repo: created.repo,
@@ -678,6 +828,35 @@ function CreateIssuePanel({ repos, onCreated, onClose }: {
           value={form.body}
           onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))}
         />
+        {/* Image attachment */}
+        <div className="space-y-1.5">
+          <label className="flex items-center gap-1.5 text-xs text-zinc-500 cursor-pointer hover:text-zinc-700 w-fit">
+            <Paperclip size={12} />
+            <span>Attach image (optional)</span>
+            <input
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              onChange={handleImageChange}
+            />
+          </label>
+          {imagePreview && imageFile && (
+            <div className="flex items-start gap-2">
+              <img src={imagePreview} alt={imageFile.name} className="h-16 w-auto rounded border border-zinc-200 object-cover" />
+              <div className="flex-1 min-w-0">
+                <p className="text-xs text-zinc-600 truncate font-medium">{imageFile.name}</p>
+                <p className="text-xs text-zinc-400 mt-0.5">Image will be attached as a reference</p>
+                <button
+                  type="button"
+                  onClick={() => { setImageFile(null); setImagePreview(null); }}
+                  className="mt-1 text-xs text-red-500 hover:text-red-700 flex items-center gap-0.5"
+                >
+                  <X size={10} /> Remove
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
         {error && <p className="text-xs text-red-600">{error}</p>}
         <div className="flex gap-2">
           <button

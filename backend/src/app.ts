@@ -37,6 +37,9 @@ export function createApp(): express.Express {
   app.use("/api", testRouter);
   app.use("/api", projectRouter);
 
+  // Serve uploaded images statically
+  app.use("/api/uploads", express.static(path.join(__dirname, "../../uploads")));
+
   const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     if (err instanceof ZodError) {
       return res.status(400).json({

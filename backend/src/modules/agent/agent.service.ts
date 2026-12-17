@@ -314,6 +314,25 @@ async function dispatchTask(task: TaskWithRuns): Promise<void> {
     "agent task complete"
   );
 
+  // Post agent summary to GitHub issue (single tasks and child tasks — not parent tracking tasks)
+  const ghIssueNumber = (updatedTask as unknown as { githubIssueNumber?: number | null }).githubIssueNumber;
+  const ghRepo = (updatedTask as unknown as { githubRepo?: string | null }).githubRepo;
+  if (!allFailed && ghIssueNumber && ghRepo) {
+    const succeededRun = finalRuns.find((r) => r.status === "SUCCEEDED");
+    if (succeededRun) {
+      const resultText = extractResultText(succeededRun.stdout);
+      if (resultText) {
+        const branchName = `va-${task.id.slice(0, 8)}-${succeededRun.agent}`;
+        const repoLine = updatedTask.parentTaskId
+          ? `\n*Repo: \`${task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? task.repoPath}\`*`
+          : "";
+        postGitHubComment(ghRepo, ghIssueNumber,
+          `## Agent Summary\n\n${resultText}\n\n---\n*Branch: \`${branchName}\`*${repoLine}`
+        ).catch(() => {});
+      }
+    }
+  }
+
   // Parent task status rollup: update parent when all siblings are terminal
   if (updatedTask.parentTaskId) {
     const siblings = await prisma.agentTask.findMany({ where: { parentTaskId: updatedTask.parentTaskId } });
@@ -741,6 +760,21 @@ function extractResultText(stdout: string): string | null {
     } catch { /* skip non-JSON */ }
   }
   return null;
+}
+
+async function postGitHubComment(repo: string, issueNumber: number, body: string): Promise<void> {
+  const token = process.env["GITHUB_TOKEN"];
+  if (!token) return;
+  await fetch(`https://api.github.com/repos/${repo}/issues/${issueNumber}/comments`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+    body: JSON.stringify({ body }),
+  }).catch((err) => logger.warn({ err, repo, issueNumber }, "failed to post GitHub comment"));
 }
 
 async function autoPush(opts: {

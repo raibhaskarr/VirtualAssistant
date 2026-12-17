@@ -1,5 +1,8 @@
+import path from "node:path";
+import fs from "node:fs";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
+import multer from "multer";
 import { requireAuth } from "../../middleware/requireAuth";
 import {
   listProjects,
@@ -12,6 +15,17 @@ import {
 } from "./project.service";
 
 export const projectRouter = Router();
+
+// Image upload — served as static files from /api/uploads/<filename>
+const UPLOADS_DIR = path.join(__dirname, "../../../../uploads");
+const upload = multer({
+  dest: UPLOADS_DIR,
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype.startsWith("image/")) cb(null, true);
+    else cb(Object.assign(new Error("Only image files are allowed"), { statusCode: 400 }));
+  },
+});
 
 projectRouter.use(requireAuth);
 
@@ -232,6 +246,106 @@ projectRouter.get("/github/issues", async (req: Request, res: Response, next: Ne
   }
 });
 
+// Fetch open pull requests across repos the token has access to.
+// Optional query params: ?repo=owner/repo (filter to one repo), ?limit=50
+projectRouter.get("/github/prs", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const token = process.env["GITHUB_TOKEN"];
+    if (!token) return res.json({ prs: [] });
+
+    const ghHeaders = {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
+
+    const filterRepo = typeof req.query["repo"] === "string" ? req.query["repo"] : null;
+    const limit = Math.min(parseInt(String(req.query["limit"] ?? "50"), 10) || 50, 100);
+
+    let repoSlugs: string[] = [];
+    if (filterRepo) {
+      repoSlugs = [filterRepo];
+    } else {
+      const reposRes = await fetch(
+        "https://api.github.com/user/repos?per_page=100&sort=updated&type=all",
+        { headers: ghHeaders },
+      );
+      if (!reposRes.ok) return res.json({ prs: [] });
+      const reposData = (await reposRes.json()) as Array<{ full_name: string; archived: boolean }>;
+      repoSlugs = reposData.filter((r) => !r.archived).map((r) => r.full_name);
+    }
+
+    const allPrs: unknown[] = [];
+    await Promise.all(
+      repoSlugs.map(async (slug) => {
+        try {
+          const r = await fetch(
+            `https://api.github.com/repos/${slug}/pulls?state=open&per_page=${limit}&sort=updated`,
+            { headers: ghHeaders },
+          );
+          if (!r.ok) return;
+          const data = (await r.json()) as Array<Record<string, unknown>>;
+
+          // For each PR, fetch the combined review decision (a single extra call per PR)
+          await Promise.all(data.map(async (pr) => {
+            let reviewState: string | null = null;
+            try {
+              const revRes = await fetch(
+                `https://api.github.com/repos/${slug}/pulls/${pr["number"]}/reviews`,
+                { headers: ghHeaders },
+              );
+              if (revRes.ok) {
+                const reviews = (await revRes.json()) as Array<Record<string, unknown>>;
+                // Latest review per reviewer
+                const latest = new Map<string, string>();
+                for (const rev of reviews) {
+                  const key = String((rev["user"] as Record<string, unknown>)?.["login"] ?? rev["submitted_at"]);
+                  latest.set(key, String(rev["state"]));
+                }
+                const states = [...latest.values()];
+                if (states.some((s) => s === "CHANGES_REQUESTED")) reviewState = "CHANGES_REQUESTED";
+                else if (states.some((s) => s === "APPROVED")) reviewState = "APPROVED";
+                else if (states.length > 0) reviewState = "PENDING";
+              }
+            } catch { /* skip */ }
+
+            allPrs.push({
+              number: pr["number"],
+              title: pr["title"],
+              body: pr["body"] ?? null,
+              state: pr["merged_at"] ? "merged" : pr["state"],
+              draft: pr["draft"] ?? false,
+              htmlUrl: pr["html_url"],
+              repo: slug,
+              repoName: slug.split("/")[1] ?? slug,
+              head: { ref: (pr["head"] as Record<string, string>)?.["ref"], sha: (pr["head"] as Record<string, string>)?.["sha"] },
+              base: { ref: (pr["base"] as Record<string, string>)?.["ref"] },
+              labels: ((pr["labels"] as Array<Record<string, unknown>>) ?? []).map((l) => ({ name: l["name"], color: l["color"] })),
+              assignees: ((pr["assignees"] as Array<Record<string, unknown>>) ?? []).map((a) => ({ login: a["login"], avatarUrl: a["avatar_url"] })),
+              requestedReviewers: ((pr["requested_reviewers"] as Array<Record<string, unknown>>) ?? []).map((u) => ({ login: u["login"], avatarUrl: u["avatar_url"] })),
+              user: { login: (pr["user"] as Record<string, unknown>)?.["login"], avatarUrl: (pr["user"] as Record<string, unknown>)?.["avatar_url"] },
+              reviewState,
+              createdAt: pr["created_at"],
+              updatedAt: pr["updated_at"],
+              commentsCount: (pr["comments"] as number ?? 0) + (pr["review_comments"] as number ?? 0),
+            });
+          }));
+        } catch { /* skip failed repo */ }
+      })
+    );
+
+    allPrs.sort((a, b) => {
+      const ta = new Date((a as Record<string, string>)["updatedAt"]).getTime();
+      const tb = new Date((b as Record<string, string>)["updatedAt"]).getTime();
+      return tb - ta;
+    });
+
+    res.json({ prs: allPrs.slice(0, limit) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 projectRouter.get("/github/repos", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const token = process.env["GITHUB_TOKEN"];
@@ -255,4 +369,15 @@ projectRouter.get("/github/repos", async (req: Request, res: Response, next: Nex
   } catch (err) {
     next(err);
   }
+});
+
+// Upload an image; returns a URL path accessible as /api/uploads/<filename>
+projectRouter.post("/uploads", upload.single("file"), (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+    const ext = req.file.originalname.split(".").pop() ?? "png";
+    const newName = `${req.file.filename}.${ext}`;
+    fs.renameSync(req.file.path, path.join(UPLOADS_DIR, newName));
+    res.json({ url: `/api/uploads/${newName}` });
+  } catch (err) { next(err); }
 });
