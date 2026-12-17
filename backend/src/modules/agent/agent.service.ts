@@ -321,14 +321,28 @@ async function dispatchTask(task: TaskWithRuns): Promise<void> {
     const succeededRun = finalRuns.find((r) => r.status === "SUCCEEDED");
     if (succeededRun) {
       const resultText = extractResultText(succeededRun.stdout);
-      if (resultText) {
-        const branchName = `va-${task.id.slice(0, 8)}-${succeededRun.agent}`;
-        const repoLine = updatedTask.parentTaskId
-          ? `\n*Repo: \`${task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? task.repoPath}\`*`
+      const branchName = `va-${task.id.slice(0, 8)}-${succeededRun.agent}`;
+      const repoLine = updatedTask.parentTaskId
+        ? `\n*Repo: \`${task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? task.repoPath}\`*`
+        : "";
+      const phase = succeededRun.phase as AgentRunPhase;
+
+      if (phase === "plan") {
+        // Plan phase: post the proposal for review
+        const body = resultText
+          ? `## 🔍 Analysis Complete\n\n${resultText}\n\n---\nReply \`/approve\` to start implementation.${repoLine}`
+          : `## 🔍 Analysis Complete\n\nPlan phase finished. Reply \`/approve\` to start implementation.${repoLine}`;
+        postGitHubComment(ghRepo, ghIssueNumber, body).catch(() => {});
+      } else if (phase === "implement") {
+        // Implement phase: post summary + branch + changed files
+        const changedFiles = (succeededRun as unknown as { changedFiles?: string[] | null }).changedFiles;
+        const fileLines = Array.isArray(changedFiles) && changedFiles.length > 0
+          ? `\n\n**Changed files:**\n${changedFiles.map((f) => `- \`${f}\``).join("\n")}`
           : "";
-        postGitHubComment(ghRepo, ghIssueNumber,
-          `## Agent Summary\n\n${resultText}\n\n---\n*Branch: \`${branchName}\`*${repoLine}`
-        ).catch(() => {});
+        const body = resultText
+          ? `## ✅ Implementation Complete\n\n${resultText}${fileLines}\n\n---\n*Branch: \`${branchName}\`*\nCreate a PR with \`Closes #${ghIssueNumber}\` in the description to auto-close this issue.${repoLine}`
+          : `## ✅ Implementation Complete\n\nChanges committed to \`${branchName}\`.${fileLines}\n\nCreate a PR with \`Closes #${ghIssueNumber}\` in the description to auto-close this issue.${repoLine}`;
+        postGitHubComment(ghRepo, ghIssueNumber, body).catch(() => {});
       }
     }
   }
@@ -913,6 +927,15 @@ export async function createPrForTask(
       where: { id: task.ticketId },
       data: { linkedPrUrl: pr.html_url, linkedBranch: branchName },
     }).catch((err) => logger.warn({ err }, "failed to link PR to ticket"));
+  }
+
+  // Post PR link back to the GitHub issue so it's visible in the ticket thread
+  const ghIssueNumber = (task as unknown as { githubIssueNumber?: number | null }).githubIssueNumber;
+  const ghRepo = (task as unknown as { githubRepo?: string | null }).githubRepo;
+  if (ghIssueNumber && ghRepo) {
+    postGitHubComment(ghRepo, ghIssueNumber,
+      `## 🚀 Pull Request Created\n\n${pr.html_url}\n\nThis PR includes \`Closes #${ghIssueNumber}\` and will auto-close this issue when merged.`
+    ).catch((err) => logger.warn({ err }, "failed to post PR link to GitHub issue"));
   }
 
   logger.info({ taskId, prUrl: pr.html_url, ownerRepo, branchName }, "PR created");
