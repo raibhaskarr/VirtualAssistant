@@ -1377,6 +1377,57 @@ export function startQueueRunner(): void {
 
 // ── Auto-create a QUEUED task when a ticket is created with a repo ────────────
 
+/** Queue an agent task triggered by a GitHub issue (no DB Ticket required). */
+export async function queueAgentTaskForGithubIssue(input: {
+  userId: string;
+  repoFullName: string;
+  issueNumber: number;
+  issueTitle: string;
+  issueBody: string;
+  issueUrl: string;
+}): Promise<void> {
+  const { userId, repoFullName, issueNumber, issueTitle, issueBody, issueUrl } = input;
+
+  // Deduplicate: skip if a task already exists for this issue
+  const existing = await prisma.agentTask.findFirst({
+    where: { userId, githubIssueNumber: issueNumber, githubRepo: repoFullName } as never,
+  });
+  if (existing) {
+    logger.info({ taskId: existing.id, issueNumber, repoFullName }, "queue: task already exists for issue — skipping");
+    return;
+  }
+
+  const number = await (async () => {
+    const last = await prisma.agentTask.findFirst({ where: { userId }, orderBy: { number: "desc" }, select: { number: true } });
+    return (last?.number ?? 0) + 1;
+  })();
+
+  const description =
+    `GitHub issue #${issueNumber} in ${repoFullName}\n\n` +
+    `**Title:** ${issueTitle}\n\n` +
+    `**Description:**\n${issueBody || "(No description provided)"}\n\n` +
+    `Repository: https://github.com/${repoFullName}\nIssue URL: ${issueUrl}`;
+
+  const task = await prisma.agentTask.create({
+    data: {
+      number,
+      userId,
+      title: `${repoFullName}#${issueNumber}: ${issueTitle}`,
+      description,
+      repoPath: `https://github.com/${repoFullName}`,
+      agentName: "claude-code",
+      githubIssueNumber: issueNumber,
+      githubIssueUrl: issueUrl,
+      githubRepo: repoFullName,
+      status: "QUEUED",
+      autoDispatch: true,
+    } as never,
+  });
+
+  logger.info({ taskId: task.id, issueNumber, repoFullName }, "queued agent task for GitHub issue");
+  void runQueueStep();
+}
+
 export async function queueAgentTaskForTicket(
   ticket: { id: string; userId: string; title: string; body: string | null; number: number },
   repoPath: string,

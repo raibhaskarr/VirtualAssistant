@@ -6,7 +6,7 @@ import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { captureEntry } from "../entries/entries.service";
 import { getAnthropicToken } from "../../lib/anthropic-token";
-import { createAgentTask, approveAgentTask, postGitHubComment } from "../agent/agent.service";
+import { queueAgentTaskForGithubIssue, approveAgentTask, postGitHubComment } from "../agent/agent.service";
 
 async function extractAndSaveSignals(entryId: string, userId: string, text: string, source: string) {
   const apiKey = await getAnthropicToken();
@@ -280,51 +280,34 @@ async function handleAgentTrigger(event: string, payload: Payload, userId: strin
   const assigneeLogin = env.GITHUB_ASSIGNEE_LOGIN;
   if (!assigneeLogin) return;
 
-  if (event === "issues" && String(payload.action) === "assigned") {
+  if (event === "issues") {
+    const action = String(payload.action ?? "");
     const issue = payload.issue as Payload;
-    const assignee = payload.assignee as Payload | undefined;
-    if (String(assignee?.login) !== assigneeLogin) return;
-
     const repoFullName = repo(payload);
     const issueNumber = issue.number as number;
     const issueUrl = String(issue.html_url ?? "");
     const issueTitle = String(issue.title ?? "");
     const issueBody = String(issue.body ?? "").slice(0, 4000);
 
-    logger.info({ repoFullName, issueNumber, assigneeLogin }, "webhook: issue assigned — starting plan agent task");
+    // Trigger on: opened (if body present) OR assigned to the bot login
+    const isAssignedToBot =
+      action === "assigned" &&
+      String((payload.assignee as Payload | undefined)?.login) === assigneeLogin;
+    const isOpenedWithBody = action === "opened" && issueBody.trim().length > 0;
 
-    const planPrompt =
-      `You are a software engineering assistant. A GitHub issue has been assigned to you for review and implementation planning.\n\n` +
-      `Issue: #${issueNumber} - ${issueTitle}\n` +
-      `Repository: ${repoFullName}\n` +
-      `URL: ${issueUrl}\n\n` +
-      `Description:\n${issueBody || "(No description provided)"}\n\n` +
-      `Your task:\n` +
-      `1. Explore the codebase to understand the relevant code\n` +
-      `2. Understand what the issue is asking for\n` +
-      `3. Generate a detailed implementation proposal including:\n` +
-      `   - What needs to be changed and why\n` +
-      `   - Which files are likely affected\n` +
-      `   - Your implementation approach\n` +
-      `   - Any risks or considerations\n\n` +
-      `Do NOT make any code changes. Only analyze and propose. Your proposal will be posted as a GitHub comment for review and approval.`;
+    if (!isAssignedToBot && !isOpenedWithBody) return;
+
+    logger.info({ repoFullName, issueNumber, action }, "webhook: issue trigger — queueing agent task");
 
     await postGitHubComment(repoFullName, issueNumber,
-      `🤖 **VA Agent**: Issue assigned — starting analysis. I'll post an implementation proposal shortly.`
+      `🤖 **VA Agent**: Picked up issue #${issueNumber} — analysing. I'll post a plan or start implementing shortly.`
     );
 
-    await createAgentTask({
-      userId,
-      title: `Plan: ${repoFullName}#${issueNumber}: ${issueTitle}`,
-      description: planPrompt,
-      repoPath: `https://github.com/${repoFullName}`,
-      agents: ["claude-code"],
-      phase: "plan",
-      githubIssueNumber: issueNumber,
-      githubIssueUrl: issueUrl,
-      githubRepo: repoFullName,
-    });
-  } else if (event === "issue_comment" && String(payload.action) === "created") {
+    await queueAgentTaskForGithubIssue({ userId, repoFullName, issueNumber, issueTitle, issueBody, issueUrl });
+    return;
+  }
+
+  if (event === "issue_comment" && String(payload.action) === "created") {
     const comment = payload.comment as Payload;
     const commentBody = String(comment.body ?? "").trim();
     const senderLogin = String((payload.sender as Payload)?.login ?? "");
@@ -336,8 +319,16 @@ async function handleAgentTrigger(event: string, payload: Payload, userId: strin
     const issueNumber = issue.number as number;
     const userFeedback = commentBody.slice("/approve".length).trim() || undefined;
 
-    // Find the most recent plan task with a succeeded run for this issue
+    // Find the most recent task awaiting approval or with a succeeded plan run
     const planTask = await prisma.agentTask.findFirst({
+      where: {
+        userId,
+        githubIssueNumber: issueNumber,
+        githubRepo: repoFullName,
+        status: { in: ["PENDING_APPROVAL", "FAILED"] },
+      } as never,
+      orderBy: { createdAt: "desc" },
+    }) ?? await prisma.agentTask.findFirst({
       where: {
         userId,
         githubIssueNumber: issueNumber,
