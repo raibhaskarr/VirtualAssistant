@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
 import { Router, type Request, type Response } from "express";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -12,6 +15,8 @@ import { ensureVectorSchema } from "../entries/ai.service";
 import { getEntry, listRecent, search, type SearchHit } from "../entries/entries.service";
 import { createTicket, listTickets, updateTicket, addComment, getTicket } from "../tickets/tickets.service";
 import { createTodo, listTodos, markTodoDone, getTodosForStandup } from "../tickets/todos.service";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import {
   createAgentTask,
   listAgentTasks,
@@ -23,7 +28,8 @@ import {
   createPrForTask,
   commitAndPushTask,
 } from "../agent/agent.service";
-import { prisma } from "../../config/prisma";
+
+const execFileAsync = promisify(execFile);
 
 // ── Tool definitions ──────────────────────────────────────────────────────────
 
@@ -266,8 +272,27 @@ function buildServer(userId: string): Server {
           return { content: [{ type: "text", text: `Committed and pushed branch ${result.branchName}.` }] };
         }
         case "list_repos": {
-          const repos = await prisma.$queryRaw<{ name: string; path: string }[]>`SELECT "name", "path" FROM "Repo" WHERE "userId" = ${userId} ORDER BY "createdAt" DESC LIMIT 50`.catch(() => []);
-          return { content: [{ type: "text", text: repos.length === 0 ? "No repos registered." : repos.map((r) => `• ${r.name}: ${r.path}`).join("\n") }] };
+          const homeDir = os.homedir();
+          const searchRoots = [homeDir, path.join(homeDir, "tradesocio")];
+          const seen = new Set<string>();
+          const repos: { name: string; repoPath: string; remoteUrl: string | null }[] = [];
+          for (const root of searchRoots) {
+            try {
+              for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+                if (!entry.isDirectory()) continue;
+                const full = path.join(root, entry.name);
+                if (seen.has(full) || !fs.existsSync(path.join(full, ".git"))) continue;
+                seen.add(full);
+                let remoteUrl: string | null = null;
+                try {
+                  const { stdout } = await execFileAsync("git", ["-C", full, "remote", "get-url", "origin"], { timeout: 3000 });
+                  remoteUrl = stdout.trim().replace(/^git@github\.com:/, "https://github.com/").replace(/\.git$/, "");
+                } catch { /* no remote */ }
+                repos.push({ name: entry.name, repoPath: full, remoteUrl });
+              }
+            } catch { /* dir may not exist */ }
+          }
+          return { content: [{ type: "text", text: repos.length === 0 ? "No repos found." : repos.map((r) => `• ${r.name}: ${r.repoPath}${r.remoteUrl ? ` (${r.remoteUrl})` : ""}`).join("\n") }] };
         }
         default:
           return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
