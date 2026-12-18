@@ -378,7 +378,7 @@ function taskLabel(task: AgentTask): string {
 
 // ── Task card ─────────────────────────────────────────────────────────────────
 
-function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: boolean; onClick: () => void }) {
+function TaskCard({ task, selected, onClick, onSubTaskClick }: { task: AgentTask; selected: boolean; onClick: () => void; onSubTaskClick: (sub: AgentTask) => void }) {
   const latestRun = task.runs[task.runs.length - 1];
   const isRunning = task.status === "RUNNING";
   const hasSubTasks = task.subTasks && task.subTasks.length > 0;
@@ -409,11 +409,12 @@ function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: bool
       {hasSubTasks && (
         <div className="pl-5 mt-1.5 space-y-0.5">
           {task.subTasks!.map((sub) => (
-            <div key={sub.id} className="flex items-center gap-1.5 text-xs text-zinc-500">
-              <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", sub.status === "DONE" ? "bg-emerald-500" : sub.status === "RUNNING" ? "bg-blue-500" : sub.status === "FAILED" ? "bg-red-500" : "bg-zinc-300")} />
+            <button key={sub.id} onClick={(e) => { e.stopPropagation(); onSubTaskClick(sub); }}
+              className="flex items-center gap-1.5 text-xs text-zinc-500 w-full text-left hover:text-indigo-600 transition-colors">
+              <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", sub.status === "DONE" ? "bg-emerald-500" : sub.status === "RUNNING" ? "bg-blue-500 animate-pulse" : sub.status === "FAILED" ? "bg-red-500" : "bg-zinc-300")} />
               <span className="font-mono text-zinc-400">{taskLabel(sub)}</span>
               <span className="truncate">{sub.repoPath ? sub.repoPath.split("/").pop() : sub.title}</span>
-            </div>
+            </button>
           ))}
         </div>
       )}
@@ -551,7 +552,7 @@ function Composer({
 
 // ── Detail panel (conversation view) ─────────────────────────────────────────
 
-function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentTask; onClose: () => void; onRefresh: () => void; onTaskUpdated: (t: AgentTask) => void }) {
+function DetailPanel({ task, onClose, onRefresh, onTaskUpdated, onSelectTask }: { task: AgentTask; onClose: () => void; onRefresh: () => void; onTaskUpdated: (t: AgentTask) => void; onSelectTask: (sub: AgentTask) => void }) {
   const [polling, setPolling] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
@@ -686,12 +687,13 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
           </p>
           <div className="space-y-1">
             {task.subTasks.map((sub) => (
-              <div key={sub.id} className="flex items-center gap-2 text-xs">
+              <button key={sub.id} onClick={() => onSelectTask(sub)}
+                className="flex items-center gap-2 text-xs w-full text-left hover:bg-indigo-50 rounded-lg px-1 py-0.5 transition-colors group">
                 <span className={cn("w-2 h-2 rounded-full shrink-0", sub.status === "DONE" ? "bg-emerald-500" : sub.status === "RUNNING" ? "bg-blue-500 animate-pulse" : sub.status === "FAILED" ? "bg-red-500" : "bg-zinc-300")} />
                 <span className="font-mono text-zinc-400">{taskLabel(sub)}</span>
-                <span className="text-zinc-600 truncate flex-1">{sub.repoPath ? sub.repoPath.split("/").pop() : sub.title}</span>
+                <span className="text-zinc-600 group-hover:text-indigo-700 truncate flex-1">{sub.repoPath ? sub.repoPath.split("/").pop() : sub.title}</span>
                 <StatusBadge status={sub.status} />
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -844,7 +846,8 @@ export default function AgentQueuePage() {
     setTasks((prev) => prev.map((x) => x.id === t.id ? t : x));
   }, []);
 
-  const selectedTask = tasks.find((t) => t.id === selectedId);
+  const selectedTask = tasks.find((t) => t.id === selectedId)
+    ?? tasks.flatMap((t) => t.subTasks ?? []).find((sub) => sub.id === selectedId);
 
   const parentIds = new Set(tasks.map((t) => t.id));
   const topLevelTasks = tasks.filter((t) => !t.parentTaskId || !parentIds.has(t.parentTaskId));
@@ -901,7 +904,7 @@ export default function AgentQueuePage() {
             </div>
           ) : (
             topLevelTasks.map((t) => (
-              <TaskCard key={t.id} task={t} selected={t.id === selectedId} onClick={() => setSelectedId(t.id)} />
+              <TaskCard key={t.id} task={t} selected={t.id === selectedId} onClick={() => setSelectedId(t.id)} onSubTaskClick={(sub) => setSelectedId(sub.id)} />
             ))
           )}
         </div>
@@ -923,6 +926,7 @@ export default function AgentQueuePage() {
             onClose={() => setSelectedId(null)}
             onRefresh={refreshSelected}
             onTaskUpdated={handleTaskUpdated}
+            onSelectTask={(sub) => setSelectedId(sub.id)}
           />
         </div>
       )}
