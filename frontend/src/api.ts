@@ -319,13 +319,13 @@ export const api = {
 
   listRecent: (limit = 20) => request<{ entries: Entry[] }>(`/entries?limit=${limit}`),
 
-  createAgentTask: (data: { title: string; description: string; repoPath?: string; repoPaths?: string[]; agents: AgentName[]; phase?: "plan" | "implement" | "review"; sourceEntryId?: string; ticketId?: string; projectId?: string; githubIssueNumber?: number; githubIssueUrl?: string; githubRepo?: string }) =>
+  createAgentTask: (data: { title: string; description: string; repoPath?: string; repoPaths?: string[]; agents: AgentName[]; phase?: "plan" | "implement" | "review"; sourceEntryId?: string; ticketId?: string; projectId?: string; githubIssueNumber?: number; githubIssueUrl?: string; githubRepo?: string; permissionMode?: "acceptEdits" | "bypassPermissions" }) =>
     request<{ task: AgentTask }>("/agent/tasks", { method: "POST", body: JSON.stringify(data) }),
 
-  approveAgentTask: (taskId: string, comment?: string) =>
+  approveAgentTask: (taskId: string, comment?: string, permissionMode?: "acceptEdits" | "bypassPermissions") =>
     request<{ task: AgentTask }>(`/agent/tasks/${taskId}/approve`, {
       method: "POST",
-      body: JSON.stringify({ comment: comment ?? "" }),
+      body: JSON.stringify({ comment: comment ?? "", permissionMode }),
     }),
 
   listAgentTasks: () => request<{ tasks: AgentTask[] }>("/agent/tasks"),

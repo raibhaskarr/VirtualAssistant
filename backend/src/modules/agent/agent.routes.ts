@@ -12,6 +12,8 @@ agentRouter.use(requireAuth);
 
 const AgentNameSchema = z.enum(["claude-code", "codex", "gemini-cli"]);
 
+const PermissionModeSchema = z.enum(["acceptEdits", "bypassPermissions"]).optional();
+
 const CreateTaskSchema = z.object({
   title: z.string().min(1).max(500),
   description: z.string().min(1).max(10_000),
@@ -26,6 +28,7 @@ const CreateTaskSchema = z.object({
   githubIssueNumber: z.number().int().positive().optional(),
   githubIssueUrl: z.string().url().optional(),
   githubRepo: z.string().optional(),
+  permissionMode: PermissionModeSchema,
 });
 
 agentRouter.get("/agent/supported", (_req: Request, res: Response) => {
@@ -103,7 +106,8 @@ agentRouter.get("/agent/tasks/:id", async (req: Request, res: Response, next: Ne
 agentRouter.post("/agent/tasks/:id/approve", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const comment = typeof req.body?.comment === "string" ? req.body.comment.trim() : undefined;
-    const task = await approveAgentTask(req.params.id, req.user!.id, comment || undefined);
+    const permissionMode = PermissionModeSchema.parse(req.body?.permissionMode);
+    const task = await approveAgentTask(req.params.id, req.user!.id, comment || undefined, permissionMode);
     res.json({ task });
   } catch (err) {
     next(err);

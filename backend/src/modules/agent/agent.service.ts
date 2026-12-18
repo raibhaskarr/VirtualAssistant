@@ -116,6 +116,8 @@ export interface CreateAgentTaskInput {
   githubIssueNumber?: number;
   githubIssueUrl?: string;
   githubRepo?: string;
+  /** Claude Code --permission-mode. "acceptEdits" (default) | "bypassPermissions" (full CLI access). */
+  permissionMode?: string;
 }
 
 // Read-only tools for plan phase — Claude can inspect the codebase but not modify it.
@@ -291,18 +293,18 @@ export async function createAgentTask(input: CreateAgentTaskInput): Promise<Task
   logger.info({ taskId: task.id, agents: validAgents }, "agent task created — dispatching");
 
   // Fire-and-forget: dispatch runs in background, API returns immediately with taskId.
-  dispatchTask(task).catch((err) => {
+  dispatchTask(task, input.permissionMode).catch((err) => {
     logger.error({ err, taskId: task.id }, "agent task dispatch crashed unexpectedly");
   });
 
   return task;
 }
 
-async function dispatchTask(task: TaskWithRuns): Promise<void> {
+async function dispatchTask(task: TaskWithRuns, permissionMode?: string): Promise<void> {
   await prisma.agentTask.update({ where: { id: task.id }, data: { status: "RUNNING" } });
 
   // All agents run in parallel — that's the point.
-  await Promise.allSettled(task.runs.map((run) => executeRun(task, run)));
+  await Promise.allSettled(task.runs.map((run) => executeRun(task, run, permissionMode)));
 
   const finalRuns = await prisma.agentRun.findMany({ where: { taskId: task.id } });
   const allFailed = finalRuns.every((r) => r.status === "FAILED");
@@ -365,7 +367,7 @@ async function dispatchTask(task: TaskWithRuns): Promise<void> {
   }
 }
 
-async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
+async function executeRun(task: AgentTask, run: AgentRun, permissionMode?: string): Promise<void> {
   const cli = cliRegistry[run.agent as AgentName];
   if (!cli) {
     await prisma.agentRun.update({
@@ -469,6 +471,7 @@ async function executeRun(task: AgentTask, run: AgentRun): Promise<void> {
       timeoutMs: 2 * 60 * 60 * 1000, // 2 hours — complex tasks can take a while
       allowedTools,
       systemPrompt,
+      permissionMode,
       onStdout: (chunk) => {
         liveStdout += chunk;
         dirty = true;
@@ -991,7 +994,7 @@ export async function createPrForTask(
   return { prUrl: pr.html_url, prNumber: pr.number, branchName };
 }
 
-export async function approveAgentTask(taskId: string, userId: string, userFeedback?: string): Promise<TaskWithRuns> {
+export async function approveAgentTask(taskId: string, userId: string, userFeedback?: string, permissionMode?: string): Promise<TaskWithRuns> {
   const task = await prisma.agentTask.findFirst({ where: { id: taskId, userId }, include: { runs: true } });
   if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
 
@@ -1040,7 +1043,7 @@ export async function approveAgentTask(taskId: string, userId: string, userFeedb
   }
 
   const newRuns = updated.runs.filter((r) => r.phase === "implement" && r.status === "PENDING");
-  dispatchTask({ ...updated, description: implementDescription, runs: newRuns }).catch((err) => {
+  dispatchTask({ ...updated, description: implementDescription, runs: newRuns }, permissionMode).catch((err) => {
     logger.error({ err, taskId }, "implement dispatch crashed");
   });
 
