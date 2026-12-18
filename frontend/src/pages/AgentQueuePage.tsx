@@ -442,7 +442,7 @@ function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: bool
 type Mode = "implement" | "review";
 
 function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void; onClose: () => void }) {
-  const [form, setForm] = useState({ title: "", description: "", repoPath: "", agents: ["claude-code"] as AgentName[], mode: "implement" as Mode, fullAccess: false });
+  const [form, setForm] = useState({ title: "", description: "", repoPath: "", agents: ["claude-code"] as AgentName[], mode: "implement" as Mode });
   const [repos, setRepos] = useState<{ name: string; path: string; remoteUrl: string | null }[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -466,7 +466,6 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
         repoPath: form.repoPath.trim(),
         agents: form.agents,
         phase: form.mode,
-        permissionMode: form.fullAccess ? "bypassPermissions" : "acceptEdits",
       });
       onCreated(task);
     } catch (err) {
@@ -562,18 +561,6 @@ function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void
           </div>
         </div>
 
-        {/* Permission mode toggle */}
-        <div className="flex items-center justify-between p-3 rounded-lg border border-zinc-200 bg-zinc-50">
-          <div>
-            <p className="text-xs font-medium text-zinc-700">{form.fullAccess ? "⚡ Full Access" : "🔒 Safe Mode"}</p>
-            <p className="text-xs text-zinc-400 mt-0.5">{form.fullAccess ? "Claude can run any shell command (gh, npm, git push…)" : "Claude can edit files; shell commands need approval"}</p>
-          </div>
-          <button type="button" onClick={() => setForm((f) => ({ ...f, fullAccess: !f.fullAccess }))}
-            className={cn("relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors", form.fullAccess ? "bg-amber-500" : "bg-zinc-300")}>
-            <span className={cn("inline-block h-4 w-4 rounded-full bg-white shadow transition-transform", form.fullAccess ? "translate-x-4" : "translate-x-0")} />
-          </button>
-        </div>
-
         {error && <p className="text-xs text-red-600">{error}</p>}
       </div>
 
@@ -602,7 +589,6 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
   const [completing, setCompleting] = useState(false);
   const [showPrPanel, setShowPrPanel] = useState(false);
   const [resuming, setResuming] = useState<string | null>(null);
-  const [fullAccess, setFullAccess] = useState(false); // false = acceptEdits, true = bypassPermissions
   const threadRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -656,8 +642,7 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     if (implementing) return;
     setImplementing(true);
     try {
-      const permMode = fullAccess ? "bypassPermissions" : "acceptEdits";
-      const { task: updated } = await api.approveAgentTask(task.id, undefined, permMode);
+      const { task: updated } = await api.approveAgentTask(task.id);
       onTaskUpdated(updated);
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to start implementation");
@@ -850,21 +835,6 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
             <PrPanel task={sub} />
           </div>
         ))}
-
-        {/* Permission mode toggle — shown when agent isn't running */}
-        {isDone && (
-          <div className="flex items-center justify-between px-1">
-            <span className="text-xs text-zinc-400">
-              {fullAccess ? "Full Access — Claude can run any shell command (gh, npm, git…)" : "Safe Mode — Claude can edit files; restricted shell access"}
-            </span>
-            <button
-              onClick={() => setFullAccess((v) => !v)}
-              className={cn("flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors border", fullAccess ? "bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100" : "bg-zinc-50 border-zinc-200 text-zinc-500 hover:bg-zinc-100")}
-            >
-              {fullAccess ? "⚡ Full Access" : "🔒 Safe"}
-            </button>
-          </div>
-        )}
 
         {/* 6-button grid — always visible when done */}
         {isDone && (
