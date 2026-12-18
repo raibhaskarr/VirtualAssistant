@@ -876,17 +876,17 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
           </div>
         )}
 
-        {/* Add Comment — always visible; disabled while agent is running */}
+        {/* Add Comment — always enabled; sending while running auto-interrupts the agent */}
         <div className="flex gap-2 items-end">
           <textarea
             ref={textareaRef}
             className="flex-1 border border-zinc-200 rounded-xl px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white min-h-[36px] max-h-28 disabled:bg-zinc-50 disabled:text-zinc-400"
             placeholder={
-              isActive ? "Agent is running — stop it first to add a comment"
+              isActive ? "Send a message — will interrupt the agent and resume with your input…"
               : hasSession ? "Add comment, PR review notes, or feedback… (Enter to send)"
               : "No session — start a new Implement or Review run to continue"
             }
-            disabled={isActive || !hasSession}
+            disabled={!hasSession}
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -894,7 +894,7 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
           />
           <button
             onClick={handleSend}
-            disabled={!replyText.trim() || sending || isActive || !hasSession}
+            disabled={!replyText.trim() || sending || !hasSession}
             className="flex items-center gap-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors shrink-0"
           >
             {sending ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}

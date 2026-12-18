@@ -556,6 +556,9 @@ async function executeResumeRun(
 
   logger.info({ runId: newRun.id, sessionId, branchName }, "agent resume run starting");
 
+  const abortController = new AbortController();
+  activeRunControllers.set(newRun.id, abortController);
+
   let runSucceeded = false;
   let worktreeReady = false;
   let worktreePath = "";
@@ -614,6 +617,7 @@ async function executeResumeRun(
       cwd: worktreePath,
       env: spawnEnv,
       timeoutMs: 2 * 60 * 60 * 1000,
+      signal: abortController.signal,
       onStdout: (chunk) => {
         liveStdout += chunk;
         dirty = true;
@@ -633,6 +637,7 @@ async function executeResumeRun(
       onStderr: (chunk) => { liveStderr += chunk; dirty = true; },
     });
 
+    activeRunControllers.delete(newRun.id);
     clearInterval(flushInterval);
     runSucceeded = spawn.exitCode === 0 && !spawn.aborted && !spawn.timedOut;
 
@@ -659,6 +664,7 @@ async function executeResumeRun(
 
     logger.info({ runId: newRun.id, success: runSucceeded }, "agent resume run done");
   } catch (err) {
+    activeRunControllers.delete(newRun.id);
     clearInterval(flushInterval);
     const message = err instanceof Error ? err.message : String(err);
     logger.error({ err, runId: newRun.id }, "agent resume run threw");
@@ -732,6 +738,38 @@ export async function sendAgentMessage(
     include: { runs: { orderBy: { createdAt: "asc" } } },
   });
   if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
+
+  // If a subprocess is currently in-flight, interrupt it before starting the new one.
+  // Otherwise two claude processes would race on the same worktree.
+  const inFlightRun = task.runs.find((r) => r.status === "RUNNING");
+  if (inFlightRun) {
+    const controller = activeRunControllers.get(inFlightRun.id);
+    if (controller) {
+      controller.abort();
+      activeRunControllers.delete(inFlightRun.id);
+    } else {
+      // pkill fallback for resume runs or post-restart scenarios
+      const branchName = (inFlightRun as unknown as { branchName?: string }).branchName;
+      if (branchName && task.repoPath) {
+        try {
+          const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
+            : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+          const { stdout: wtList } = await execAsync(`git -C "${localRepoPath}" worktree list --porcelain`).catch(() => ({ stdout: "" }));
+          const block = wtList.split("\n\n").find((b) => b.includes(`refs/heads/${branchName}`));
+          const worktreePath = block?.split("\n").find((l) => l.startsWith("worktree "))?.replace("worktree ", "").trim();
+          if (worktreePath) {
+            await execAsync(`pkill -f "${worktreePath}" 2>/dev/null || true`).catch(() => {});
+          }
+        } catch { /* ignore */ }
+      }
+    }
+    await prisma.agentRun.update({
+      where: { id: inFlightRun.id },
+      data: { status: "FAILED", error: "Interrupted by user message", completedAt: new Date() },
+    }).catch(() => {});
+    // Brief pause so the subprocess has time to exit before the new one touches the worktree.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
 
   // Find the most recent run with a sessionId to continue from
   const lastWithSession = [...task.runs].reverse().find((r) => r.sessionId);
@@ -1085,7 +1123,26 @@ export async function stopAgentTask(taskId: string, userId: string): Promise<voi
   const activeRuns = task.runs.filter((r) => r.status === "RUNNING" || r.status === "PENDING");
   for (const run of activeRuns) {
     const controller = activeRunControllers.get(run.id);
-    if (controller) { controller.abort(); activeRunControllers.delete(run.id); }
+    if (controller) {
+      controller.abort();
+      activeRunControllers.delete(run.id);
+    } else {
+      // No in-memory controller (server restarted or resume run). Kill by worktree path.
+      const branchName = (run as unknown as { branchName?: string }).branchName;
+      if (branchName && task.repoPath) {
+        try {
+          const localRepoPath = fs.existsSync(task.repoPath) ? task.repoPath
+            : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+          const { stdout: wtList } = await execAsync(`git -C "${localRepoPath}" worktree list --porcelain`).catch(() => ({ stdout: "" }));
+          const block = wtList.split("\n\n").find((b) => b.includes(`refs/heads/${branchName}`));
+          const worktreePath = block?.split("\n").find((l) => l.startsWith("worktree "))?.replace("worktree ", "").trim();
+          if (worktreePath) {
+            await execAsync(`pkill -f "${worktreePath}" 2>/dev/null || true`).catch(() => {});
+            logger.info({ taskId, branchName, worktreePath }, "pkill fallback: sent SIGTERM to claude processes");
+          }
+        } catch { /* ignore */ }
+      }
+    }
     await prisma.agentRun
       .update({ where: { id: run.id }, data: { status: "FAILED", error: "Stopped by user", completedAt: new Date() } })
       .catch(() => {});
