@@ -559,6 +559,7 @@ async function executeResumeRun(
   branchName: string,
   sessionId: string,
   userMessage?: string,
+  permissionMode?: string,
 ): Promise<void> {
   await prisma.agentRun.update({ where: { id: newRun.id }, data: { status: "RUNNING", branchName } });
 
@@ -614,12 +615,14 @@ async function executeResumeRun(
     const claudeBinary = process.env["CLAUDE_BINARY"] ?? "claude";
     const spawnEnv = mergeEnv(claudeEnv ?? {});
 
+    const effectivePermissionMode = permissionMode ?? "bypassPermissions";
     const spawn = await spawnCli({
       binary: claudeBinary,
       args: [
         "--resume", sessionId,
         "--output-format", "stream-json",
         "--verbose",
+        "--permission-mode", effectivePermissionMode,
         ...(userMessage ? ["-p", userMessage] : []),
       ],
       cwd: worktreePath,
@@ -727,7 +730,7 @@ export async function resumeAgentRun(taskId: string, runId: string, userId: stri
 
   await prisma.agentTask.update({ where: { id: task.id }, data: { status: "RUNNING" } });
 
-  void executeResumeRun(task, newRun, branchName, sessionId);
+  void executeResumeRun(task, newRun, branchName, sessionId, undefined, "bypassPermissions");
 
   const updated = await prisma.agentTask.findFirst({
     where: { id: taskId },
@@ -810,6 +813,7 @@ export async function sendAgentMessage(
     branchName ?? `va-${task.id.slice(0, 8)}-${agent}`,
     sessionId,
     message,
+    "bypassPermissions",
   );
 
   const updated = await prisma.agentTask.findFirst({
