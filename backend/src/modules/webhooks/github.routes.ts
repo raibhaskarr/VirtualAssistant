@@ -278,7 +278,6 @@ githubWebhookRouter.post("/webhooks/github", async (req: Request, res: Response)
 
 async function handleAgentTrigger(event: string, payload: Payload, userId: string): Promise<void> {
   const assigneeLogin = env.GITHUB_ASSIGNEE_LOGIN;
-  if (!assigneeLogin) return;
 
   if (event === "issues") {
     const action = String(payload.action ?? "");
@@ -289,13 +288,23 @@ async function handleAgentTrigger(event: string, payload: Payload, userId: strin
     const issueTitle = String(issue.title ?? "");
     const issueBody = String(issue.body ?? "").slice(0, 4000);
 
-    // Trigger on: opened (if body present) OR assigned to the bot login
+    // Trigger on:
+    //   1. opened with a body (always — enough context to plan)
+    //   2. opened and already assigned to the bot login (GitHub doesn't fire a separate
+    //      "assigned" event when you assign at creation time, only "opened")
+    //   3. assigned to the bot login after the issue already existed
+    const issueAssignees = ((issue.assignees as Payload[] | undefined) ?? []).map((a) => String(a.login));
+    const isOpenedWithBody = action === "opened" && issueBody.trim().length > 0;
+    const isOpenedAssignedToBot =
+      action === "opened" &&
+      !!assigneeLogin &&
+      issueAssignees.includes(assigneeLogin);
     const isAssignedToBot =
       action === "assigned" &&
+      !!assigneeLogin &&
       String((payload.assignee as Payload | undefined)?.login) === assigneeLogin;
-    const isOpenedWithBody = action === "opened" && issueBody.trim().length > 0;
 
-    if (!isAssignedToBot && !isOpenedWithBody) return;
+    if (!isOpenedWithBody && !isOpenedAssignedToBot && !isAssignedToBot) return;
 
     logger.info({ repoFullName, issueNumber, action }, "webhook: issue trigger — queueing agent task");
 
@@ -312,7 +321,9 @@ async function handleAgentTrigger(event: string, payload: Payload, userId: strin
     const commentBody = String(comment.body ?? "").trim();
     const senderLogin = String((payload.sender as Payload)?.login ?? "");
 
-    if (!commentBody.startsWith("/approve") || senderLogin !== assigneeLogin) return;
+    if (!commentBody.startsWith("/approve")) return;
+    // If GITHUB_ASSIGNEE_LOGIN is configured, only accept /approve from that login
+    if (assigneeLogin && senderLogin !== assigneeLogin) return;
 
     const issue = payload.issue as Payload;
     const repoFullName = repo(payload);
