@@ -29,6 +29,21 @@ log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 
 log "deploying virtualAssistant @ $TARGET_SHA"
 
+# --- 0. Ensure gh CLI is installed (one-time; no-op if already present). ---
+if ! command -v gh &>/dev/null; then
+  log "installing gh CLI"
+  curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+    | sudo dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg 2>/dev/null
+  sudo chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+    | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null
+  sudo apt-get update -q
+  sudo apt-get install -y gh
+  log "gh installed: $(gh --version | head -1)"
+else
+  log "gh already installed: $(gh --version | head -1)"
+fi
+
 # --- 1. AIPlatformNode sibling. Clone on first run; hard-reset to latest main otherwise. ---
 if [[ ! -d "$AIP_DIR/.git" ]]; then
   log "cloning AIPlatformNode into $AIP_DIR"
