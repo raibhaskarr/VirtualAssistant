@@ -15,6 +15,8 @@ import { githubWebhookRouter } from "./modules/webhooks/github.routes";
 import { deploymentsRouter } from "./modules/deployments/deployments.routes";
 import { testRouter } from "./modules/test/test.routes";
 import { projectRouter } from "./modules/project/project.routes";
+import { mcpHttpRouter } from "./modules/mcp/mcp.http";
+import { openapiRouter } from "./modules/mcp/openapi";
 
 export function createApp(): express.Express {
   const app = express();
@@ -27,6 +29,11 @@ export function createApp(): express.Express {
   app.use("/api", githubWebhookRouter);
 
   app.use(express.json({ limit: "200kb" }));
+
+  // MCP HTTP transport (remote Claude / ChatGPT). No /api prefix — MCP clients connect directly.
+  app.use(mcpHttpRouter);
+  // OpenAPI spec for ChatGPT Custom GPT Actions
+  app.use(openapiRouter);
 
   app.use("/api", healthRouter);
   app.use("/api", authRouter);

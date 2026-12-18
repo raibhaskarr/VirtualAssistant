@@ -82,6 +82,8 @@ jobs:
           MS_CLIENT_SECRET: ${{ secrets.MS_CLIENT_SECRET }}
           MS_REFRESH_TOKEN: ${{ secrets.MS_REFRESH_TOKEN }}
           AZURE_KEYVAULT_URL: ${{ secrets.AZURE_KEYVAULT_URL }}
+          MCP_API_KEY: ${{ secrets.MCP_API_KEY }}
+          PUBLIC_URL: ${{ secrets.PUBLIC_URL }}
         run: |
           {
             echo "NODE_ENV=production"
@@ -98,6 +100,8 @@ jobs:
             [ -n "${MS_CLIENT_SECRET}" ]   && echo "MS_CLIENT_SECRET=${MS_CLIENT_SECRET}"     || true
             [ -n "${MS_REFRESH_TOKEN}" ]   && echo "MS_REFRESH_TOKEN=${MS_REFRESH_TOKEN}"     || true
             [ -n "${AZURE_KEYVAULT_URL}" ] && echo "AZURE_KEYVAULT_URL=${AZURE_KEYVAULT_URL}" || true
+            [ -n "${MCP_API_KEY}" ]        && echo "MCP_API_KEY=${MCP_API_KEY}"               || true
+            [ -n "${PUBLIC_URL}" ]         && echo "PUBLIC_URL=${PUBLIC_URL}"                 || true
             echo "CLAUDE_BINARY=/home/tsadmin/.npm-global/bin/claude"
             echo "CLAUDE_USE_SUBSCRIPTION=true"
             echo "GITHUB_ASSIGNEE_LOGIN=raibhaskarr"

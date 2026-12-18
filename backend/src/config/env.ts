@@ -18,6 +18,8 @@ const EnvSchema = z.object({
   OPENAI_API_KEY: z.string().optional(),
   VOYAGE_API_KEY: z.string().optional(),
   GITHUB_ASSIGNEE_LOGIN: z.string().optional(),
+  MCP_API_KEY: z.string().min(32).optional(),
+  PUBLIC_URL: z.string().url().optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
