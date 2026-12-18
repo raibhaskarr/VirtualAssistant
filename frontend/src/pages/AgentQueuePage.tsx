@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, type AgentTask, type AgentRun, type AgentName } from "../api";
 import { cn } from "../lib/utils";
-import { Plus, X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, GitPullRequest, ExternalLink, Hash, Layers, RotateCcw, Send, Code2, Wrench, StopCircle, CheckCircle, GitCommit, FileSearch } from "lucide-react";
+import { X, ChevronDown, ChevronUp, Terminal, FileCode, RefreshCw, Bot, Ticket, GitPullRequest, ExternalLink, Hash, Layers, RotateCcw, Send, StopCircle, CheckCircle } from "lucide-react";
 
 const AGENT_OPTIONS: { value: AgentName; label: string; color: string }[] = [
   { value: "claude-code", label: "Claude Code", color: "bg-orange-100 text-orange-700" },
@@ -307,25 +307,18 @@ function AgentTurn({ run, onResume }: { run: AgentRun; task: AgentTask; onResume
 
   return (
     <div className="flex gap-3">
-      {/* Avatar */}
       <div className={cn("w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5", avatarCls)}>
         <Bot size={14} className={iconCls} />
       </div>
-
       <div className="flex-1 min-w-0 space-y-2">
-        {/* Header */}
         <div className="flex items-center gap-2 flex-wrap">
           <AgentBadge agent={run.agent as AgentName} />
-          <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", phaseCls)}>
-            {phaseLabel}
-          </span>
+          <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", phaseCls)}>{phaseLabel}</span>
           <StatusBadge status={run.status} />
           {isRunning && <RefreshCw size={11} className="text-blue-400 animate-spin" />}
           {durationSec && <span className="text-xs text-zinc-400">{durationSec}s</span>}
           <span className="text-xs text-zinc-400 ml-auto">{timeAgo(run.createdAt)}</span>
         </div>
-
-        {/* Error */}
         {run.error && (
           <div className="flex items-center gap-2">
             <span className="text-xs text-red-600 flex-1">{run.error}</span>
@@ -336,15 +329,11 @@ function AgentTurn({ run, onResume }: { run: AgentRun; task: AgentTask; onResume
             )}
           </div>
         )}
-
-        {/* Result text — the agent's "message" */}
         {result && (
           <div className="bg-white border border-zinc-200 rounded-xl px-4 py-3 text-sm text-zinc-800 leading-relaxed whitespace-pre-wrap">
             {result}
           </div>
         )}
-
-        {/* Live step trace while running (always visible), or toggle when done */}
         {(steps.filter(s => s.kind !== "result").length > 0 || isRunning) && (
           <div>
             {!isRunning && (
@@ -358,11 +347,7 @@ function AgentTurn({ run, onResume }: { run: AgentRun; task: AgentTask; onResume
             )}
           </div>
         )}
-
-        {/* Changed files */}
         {run.changedFiles.length > 0 && <ChangedFiles files={run.changedFiles} />}
-
-        {/* PR link if already created */}
         {run.prUrl && <PrPill url={run.prUrl} />}
       </div>
     </div>
@@ -437,140 +422,126 @@ function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: bool
   );
 }
 
-// ── Create form ───────────────────────────────────────────────────────────────
+// ── Inline composer (replaces the old Create panel) ──────────────────────────
 
-type Mode = "implement" | "review";
-
-function CreatePanel({ onCreated, onClose }: { onCreated: (t: AgentTask) => void; onClose: () => void }) {
-  const [form, setForm] = useState({ title: "", description: "", repoPath: "", agents: ["claude-code"] as AgentName[], mode: "implement" as Mode });
+function Composer({
+  onCreated,
+  defaultRepoPath,
+  defaultTicketId,
+}: {
+  onCreated: (t: AgentTask) => void;
+  defaultRepoPath?: string;
+  defaultTicketId?: string;
+}) {
   const [repos, setRepos] = useState<{ name: string; path: string; remoteUrl: string | null }[]>([]);
+  const [repoPath, setRepoPath] = useState(defaultRepoPath ?? "");
+  const [agents, setAgents] = useState<AgentName[]>(["claude-code"]);
+  const [prompt, setPrompt] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     api.listAgentRepos().then(({ repos: r }) => {
       setRepos(r);
-      if (r.length > 0 && !form.repoPath) setForm((f) => ({ ...f, repoPath: r[0].path }));
+      // Only auto-select if no default was provided
+      if (!defaultRepoPath && r.length > 0) setRepoPath(r[0].path);
     }).catch(() => {});
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [defaultRepoPath]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!form.title.trim() || form.agents.length === 0) return;
-    setSubmitting(true); setError("");
+  const toggleAgent = (agent: AgentName) =>
+    setAgents((prev) => prev.includes(agent) ? prev.filter((a) => a !== agent) : [...prev, agent]);
+
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const text = prompt.trim();
+    if (!text || agents.length === 0 || submitting) return;
+    // First line becomes the title (capped at 120 chars)
+    const title = text.split("\n")[0].slice(0, 120);
+    setSubmitting(true);
+    setError("");
     try {
       const { task } = await api.createAgentTask({
-        title: form.title.trim(),
-        description: form.description.trim(),
-        repoPath: form.repoPath.trim(),
-        agents: form.agents,
-        phase: form.mode,
+        title,
+        description: text,
+        repoPath: repoPath.trim() || undefined,
+        agents,
+        phase: "implement",
+        ...(defaultTicketId ? { ticketId: defaultTicketId } : {}),
       });
+      setPrompt("");
       onCreated(task);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create task.");
-    } finally { setSubmitting(false); }
+      setError(err instanceof Error ? err.message : "Failed to start task.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const toggleAgent = (agent: AgentName) => {
-    setForm((f) => ({ ...f, agents: f.agents.includes(agent) ? f.agents.filter((a) => a !== agent) : [...f.agents, agent] }));
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit();
+    }
   };
-
-  const inp = "w-full border border-zinc-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-300 text-zinc-800";
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col h-full">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-100">
-        <h2 className="font-semibold text-zinc-900">New agent task</h2>
-        <button type="button" onClick={onClose} className="text-zinc-400 hover:text-zinc-600"><X size={16} /></button>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-        {/* Mode picker */}
-        <div>
-          <label className="block text-xs font-medium text-zinc-500 mb-2">Mode</label>
-          <div className="grid grid-cols-2 gap-2">
-            {([
-              { value: "implement" as Mode, label: "Implement", icon: Wrench, desc: "Agent reads and edits code" },
-              { value: "review" as Mode, label: "Code Review", icon: Code2, desc: "Agent reviews, read-only" },
-            ] as const).map(({ value, label, icon: Icon, desc }) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => setForm((f) => ({ ...f, mode: value }))}
-                className={cn(
-                  "flex flex-col items-start gap-1 px-3 py-2.5 rounded-lg border text-left transition-colors",
-                  form.mode === value ? "border-indigo-400 bg-indigo-50" : "border-zinc-200 hover:border-zinc-300 bg-white"
-                )}
-              >
-                <div className="flex items-center gap-1.5">
-                  <Icon size={13} className={form.mode === value ? "text-indigo-600" : "text-zinc-400"} />
-                  <span className={cn("text-sm font-medium", form.mode === value ? "text-indigo-700" : "text-zinc-700")}>{label}</span>
-                </div>
-                <span className="text-xs text-zinc-400">{desc}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-zinc-500 mb-1">Task title *</label>
-          <input className={inp} placeholder="Fix auth bug in login flow" value={form.title}
-            onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} required autoFocus />
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-zinc-500 mb-1">Description / instructions</label>
-          <textarea className={cn(inp, "resize-none")} rows={5}
-            placeholder="Detailed instructions for the agent…"
-            value={form.description}
-            onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-zinc-500 mb-1">Repository *</label>
-          <input list="aq-repo-suggestions" className={inp} placeholder="https://github.com/org/repo or /local/path"
-            value={form.repoPath} onChange={(e) => setForm((f) => ({ ...f, repoPath: e.target.value }))} required />
-          {repos.length > 0 && (
-            <datalist id="aq-repo-suggestions">
-              {repos.map((r) => <option key={r.path} value={r.path}>{r.name}{r.remoteUrl ? ` — ${r.remoteUrl.replace("https://github.com/", "")}` : ""}</option>)}
-            </datalist>
+    <form onSubmit={handleSubmit} className="border-t border-zinc-200 bg-white px-3 py-3 space-y-2 shrink-0">
+      {/* Repo + agent selectors on one row */}
+      <div className="flex items-center gap-2">
+        <select
+          value={repoPath}
+          onChange={(e) => setRepoPath(e.target.value)}
+          className="flex-1 min-w-0 text-xs border border-zinc-200 rounded-lg px-2 py-1.5 bg-white text-zinc-700 focus:outline-none focus:ring-2 focus:ring-indigo-300 truncate"
+        >
+          {repos.length === 0 && <option value="">No repos found</option>}
+          {repos.map((r) => (
+            <option key={r.path} value={r.path}>{r.name}</option>
+          ))}
+          {/* Allow typing a custom path that isn't in the list */}
+          {repoPath && !repos.find((r) => r.path === repoPath) && (
+            <option value={repoPath}>{repoPath}</option>
           )}
-          {(() => {
-            const matched = repos.find((r) => r.path === form.repoPath);
-            const url = matched?.remoteUrl ?? (form.repoPath.startsWith("https://") ? form.repoPath : null);
-            return url ? (
-              <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-indigo-500 hover:text-indigo-700 mt-1">
-                ↗ {url.replace("https://github.com/", "github.com/")}
-              </a>
-            ) : <p className="text-xs text-zinc-400 mt-1">GitHub URL will be cloned automatically.</p>;
-          })()}
+        </select>
+        <div className="flex gap-1 shrink-0">
+          {AGENT_OPTIONS.map(({ value, label, color }) => (
+            <button
+              key={value}
+              type="button"
+              title={label}
+              onClick={() => toggleAgent(value)}
+              className={cn(
+                "text-xs px-2 py-1 rounded-lg border font-medium transition-colors",
+                agents.includes(value) ? cn("border-transparent", color) : "border-zinc-200 text-zinc-400 hover:border-zinc-300"
+              )}
+            >
+              {label.split(" ")[0]}
+            </button>
+          ))}
         </div>
-
-        <div>
-          <label className="block text-xs font-medium text-zinc-500 mb-2">Agents</label>
-          <div className="flex flex-wrap gap-2">
-            {AGENT_OPTIONS.map(({ value, label, color }) => (
-              <button key={value} type="button" onClick={() => toggleAgent(value)}
-                className={cn("text-xs px-3 py-1.5 rounded-full border transition-colors font-medium",
-                  form.agents.includes(value) ? cn("border-transparent", color) : "border-zinc-200 text-zinc-500 hover:border-zinc-400"
-                )}>{label}</button>
-            ))}
-          </div>
-        </div>
-
-        {error && <p className="text-xs text-red-600">{error}</p>}
       </div>
 
-      <div className="px-5 py-4 border-t border-zinc-100 flex gap-2">
-        <button type="submit" disabled={submitting || !form.title.trim() || form.agents.length === 0}
-          className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors">
-          {submitting ? "Starting…" : form.mode === "review" ? "Start Code Review" : "Start Implementation"}
+      {/* Prompt textarea */}
+      <div className="flex gap-2 items-end">
+        <textarea
+          ref={textareaRef}
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={handleKeyDown}
+          rows={2}
+          placeholder="Describe what the agent should do… (Enter to run)"
+          className="flex-1 border border-zinc-200 rounded-xl px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white min-h-[52px] max-h-40"
+        />
+        <button
+          type="submit"
+          disabled={!prompt.trim() || agents.length === 0 || submitting}
+          className="flex items-center gap-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors shrink-0"
+        >
+          {submitting ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
         </button>
-        <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg text-sm text-zinc-500 hover:bg-zinc-100 transition-colors">Cancel</button>
       </div>
+
+      {error && <p className="text-xs text-red-600">{error}</p>}
     </form>
   );
 }
@@ -581,13 +552,8 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
   const [polling, setPolling] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
-  const [implementing, setImplementing] = useState(false);
-  const [requestingReview, setRequestingReview] = useState(false);
-  const [requestingPlan, setRequestingPlan] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [committing, setCommitting] = useState(false);
   const [completing, setCompleting] = useState(false);
-  const [showPrPanel, setShowPrPanel] = useState(false);
   const [resuming, setResuming] = useState<string | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -597,7 +563,6 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
   const hasSession = task.runs.some((r) => r.sessionId);
   const hasBranch = task.runs.some((r) => r.branchName) ||
     (task.subTasks ?? []).some((sub) => sub.runs.some((r) => r.branchName));
-  // Show PR panel if any implement run has a branch (pushed), regardless of success/failure
   const implementSucceeded = task.runs.some((r) => r.phase === "implement" && (r.status === "SUCCEEDED" || r.branchName));
 
   useEffect(() => {
@@ -607,7 +572,6 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     return () => { clearInterval(id); setPolling(false); };
   }, [isActive, onRefresh]);
 
-  // Scroll to bottom when new content arrives
   useEffect(() => {
     if (threadRef.current) {
       threadRef.current.scrollTop = threadRef.current.scrollHeight;
@@ -633,41 +597,9 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
       const { task: updated } = await api.sendAgentMessage(task.id, msg);
       onTaskUpdated(updated);
     } catch (err) {
-      setReplyText(msg); // restore on failure
+      setReplyText(msg);
       alert(err instanceof Error ? err.message : "Failed to send message");
     } finally { setSending(false); }
-  };
-
-  const handleImplement = async () => {
-    if (implementing) return;
-    setImplementing(true);
-    try {
-      const { task: updated } = await api.approveAgentTask(task.id);
-      onTaskUpdated(updated);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to start implementation");
-    } finally { setImplementing(false); }
-  };
-
-  const handleCodeReview = async () => {
-    if (requestingReview) return;
-    setRequestingReview(true);
-    try {
-      const primaryAgent = (task.runs[0]?.agent ?? "claude-code") as AgentName;
-      const { task: reviewTask } = await api.createAgentTask({
-        title: `Review: ${task.title}`,
-        description: `Perform a code review on the changes made in task #${task.number}.\n\nOriginal task:\n${task.description}`,
-        repoPath: task.repoPath || undefined,
-        agents: [primaryAgent],
-        phase: "review",
-        ...(task.githubIssueNumber ? { githubIssueNumber: task.githubIssueNumber } : {}),
-        ...(task.githubIssueUrl ? { githubIssueUrl: task.githubIssueUrl } : {}),
-        ...(task.githubRepo ? { githubRepo: task.githubRepo } : {}),
-      });
-      onTaskUpdated(reviewTask);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to request code review");
-    } finally { setRequestingReview(false); }
   };
 
   const handleStop = async () => {
@@ -679,35 +611,6 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to stop agent");
     } finally { setStopping(false); }
-  };
-
-  const handleReviewPlan = async () => {
-    if (requestingPlan) return;
-    setRequestingPlan(true);
-    try {
-      const primaryAgent = (task.runs[0]?.agent ?? "claude-code") as AgentName;
-      const { task: planTask } = await api.createAgentTask({
-        title: `Re-analyse: ${task.title}`,
-        description: task.description,
-        repoPath: task.repoPath || undefined,
-        agents: [primaryAgent],
-        phase: "plan",
-      });
-      onTaskUpdated(planTask);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to start plan review");
-    } finally { setRequestingPlan(false); }
-  };
-
-  const handleCommit = async () => {
-    if (committing) return;
-    setCommitting(true);
-    try {
-      await api.commitAndPushTask(task.id);
-      onRefresh();
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to commit and push");
-    } finally { setCommitting(false); }
   };
 
   const handleComplete = async () => {
@@ -728,19 +631,10 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     }
   };
 
-  // Build conversation: interleave user messages and agent turns
   const turns: Array<{ type: "user"; text: string; isFirst?: boolean } | { type: "agent"; run: AgentRun }> = [];
-
-  // First user message = task description
-  if (task.description) {
-    turns.push({ type: "user", text: task.description, isFirst: true });
-  }
-
-  // Each run: if it has a userMessage, that comes first (unless it's the first run)
+  if (task.description) turns.push({ type: "user", text: task.description, isFirst: true });
   for (const run of task.runs) {
-    if (run.userMessage) {
-      turns.push({ type: "user", text: run.userMessage });
-    }
+    if (run.userMessage) turns.push({ type: "user", text: run.userMessage });
     turns.push({ type: "agent", run });
   }
 
@@ -813,77 +707,50 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
 
       {/* Action area */}
       <div className="shrink-0 border-t border-zinc-200 bg-white px-4 py-3 space-y-2">
-        {/* Stop button — only while running */}
+        {/* Stop — only while running */}
         {isActive && (
-          <button
-            onClick={handleStop}
-            disabled={stopping}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors"
-          >
+          <button onClick={handleStop} disabled={stopping}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors">
             {stopping ? <RefreshCw size={14} className="animate-spin" /> : <StopCircle size={14} />}
             {stopping ? "Stopping…" : "Stop Agent"}
           </button>
         )}
 
-        {/* PR panel (toggled by Create PR button) */}
-        {showPrPanel && implementSucceeded && <PrPanel task={task} />}
-        {showPrPanel && (task.subTasks ?? []).filter((sub) =>
-          sub.runs.some((r) => r.phase === "implement" && (r.status === "SUCCEEDED" || r.branchName))
-        ).map((sub) => (
-          <div key={sub.id} className="space-y-1">
-            <p className="text-xs text-zinc-400 truncate">{sub.repoPath?.split("/").pop() ?? sub.title}</p>
-            <PrPanel task={sub} />
-          </div>
-        ))}
-
-        {/* 6-button grid — always visible when done */}
+        {/* PR + Complete row — when done and branch exists */}
         {isDone && (
-          <div className="grid grid-cols-3 gap-1.5">
-            <button onClick={handleImplement} disabled={implementing}
-              className="flex flex-col items-center gap-1 px-2 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-xl text-xs font-medium transition-colors">
-              {implementing ? <RefreshCw size={13} className="animate-spin" /> : <Wrench size={13} />}
-              Implement
-            </button>
-            <button onClick={handleReviewPlan} disabled={requestingPlan || !task.repoPath}
-              className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors">
-              {requestingPlan ? <RefreshCw size={13} className="animate-spin" /> : <FileSearch size={13} />}
-              Review Plan
-            </button>
-            <button onClick={handleCodeReview} disabled={requestingReview || !task.repoPath}
-              className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors">
-              {requestingReview ? <RefreshCw size={13} className="animate-spin" /> : <Code2 size={13} />}
-              Review Code
-            </button>
-            <button onClick={() => setShowPrPanel((v) => !v)} disabled={!hasBranch}
-              className={cn("flex flex-col items-center gap-1 px-2 py-2 border disabled:opacity-40 rounded-xl text-xs font-medium transition-colors",
-                showPrPanel ? "border-indigo-400 bg-indigo-50 text-indigo-700" : "border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 text-zinc-700")}>
-              <GitPullRequest size={13} />
-              Create PR
-            </button>
-            <button onClick={handleCommit} disabled={committing || !hasBranch}
-              className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors">
-              {committing ? <RefreshCw size={13} className="animate-spin" /> : <GitCommit size={13} />}
-              Push & Commit
-            </button>
+          <div className="flex gap-2">
+            {(implementSucceeded || hasBranch) && (
+              <div className="flex-1">
+                <PrPanel task={task} />
+                {(task.subTasks ?? [])
+                  .filter((sub) => sub.runs.some((r) => r.phase === "implement" && (r.status === "SUCCEEDED" || r.branchName)))
+                  .map((sub) => (
+                    <div key={sub.id} className="mt-1 space-y-1">
+                      <p className="text-xs text-zinc-400 truncate">{sub.repoPath?.split("/").pop() ?? sub.title}</p>
+                      <PrPanel task={sub} />
+                    </div>
+                  ))}
+              </div>
+            )}
             <button onClick={handleComplete} disabled={completing}
-              className="flex flex-col items-center gap-1 px-2 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors">
+              className="flex items-center gap-1.5 px-3 py-2 border border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 text-zinc-700 rounded-xl text-xs font-medium transition-colors shrink-0">
               {completing ? <RefreshCw size={13} className="animate-spin" /> : <CheckCircle size={13} />}
               Complete
             </button>
           </div>
         )}
 
-        {/* Add Comment — always enabled; sending while running auto-interrupts the agent */}
+        {/* Follow-up message input — always visible */}
         <div className="flex gap-2 items-end">
           <textarea
             ref={textareaRef}
             className="flex-1 border border-zinc-200 rounded-xl px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 bg-white min-h-[36px] max-h-28 disabled:bg-zinc-50 disabled:text-zinc-400"
             placeholder={
               isActive ? "Send a message — will interrupt the agent and resume with your input…"
-              : hasSession ? "Add comment, PR review notes, or feedback… (Enter to send)"
-              : "No session — start a new Implement or Review run to continue"
+              : hasSession ? "Follow-up instructions… (Enter to send)"
+              : "No session yet — task is still starting"
             }
-            disabled={!hasSession}
+            disabled={!hasSession && !isActive}
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -891,7 +758,7 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
           />
           <button
             onClick={handleSend}
-            disabled={!replyText.trim() || sending || !hasSession}
+            disabled={!replyText.trim() || sending || (!hasSession && !isActive)}
             className="flex items-center gap-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors shrink-0"
           >
             {sending ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
@@ -904,12 +771,14 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
-type Panel = { type: "none" } | { type: "create" } | { type: "detail"; taskId: string };
-
 export default function AgentQueuePage() {
+  const [searchParams] = useSearchParams();
+  const defaultRepoPath = searchParams.get("repoPath") ?? undefined;
+  const defaultTicketId = searchParams.get("ticketId") ?? undefined;
+
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [loading, setLoading] = useState(true);
-  const [panel, setPanel] = useState<Panel>({ type: "none" });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -921,25 +790,23 @@ export default function AgentQueuePage() {
   useEffect(() => { load(); }, [load]);
 
   const refreshSelected = useCallback(async () => {
-    if (panel.type !== "detail") return;
+    if (!selectedId) return;
     try {
-      const { task } = await api.getAgentTask(panel.taskId);
+      const { task } = await api.getAgentTask(selectedId);
       setTasks((prev) => prev.map((t) => t.id === task.id ? task : t));
     } catch {}
-  }, [panel]);
+  }, [selectedId]);
 
   const handleCreated = (t: AgentTask) => {
     setTasks((prev) => [t, ...prev]);
-    setPanel({ type: "detail", taskId: t.id });
+    setSelectedId(t.id);
   };
 
   const handleTaskUpdated = useCallback((t: AgentTask) => {
     setTasks((prev) => prev.map((x) => x.id === t.id ? t : x));
   }, []);
 
-  const selectedId = panel.type === "detail" ? panel.taskId : null;
   const selectedTask = tasks.find((t) => t.id === selectedId);
-  const panelOpen = panel.type !== "none";
 
   const parentIds = new Set(tasks.map((t) => t.id));
   const topLevelTasks = tasks.filter((t) => !t.parentTaskId || !parentIds.has(t.parentTaskId));
@@ -949,14 +816,17 @@ export default function AgentQueuePage() {
 
   return (
     <div className="flex h-full overflow-hidden">
-      {/* Task list */}
-      <div className={cn("flex flex-col border-r border-zinc-200 bg-white shrink-0 overflow-hidden", panelOpen ? "w-80" : "flex-1")}>
+      {/* Left: task list + inline composer */}
+      <div className={cn("flex flex-col border-r border-zinc-200 bg-white shrink-0 overflow-hidden", selectedTask ? "w-80" : "flex-1")}>
+        {/* Header */}
         <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between gap-2 shrink-0">
           <div>
             <h1 className="font-semibold text-zinc-900 text-sm">Agent Queue</h1>
             {!loading && (
               <p className="text-xs text-zinc-400">
-                {runningCount > 0 ? `${runningCount} running · ` : ""}{pendingCount > 0 ? `${pendingCount} pending · ` : ""}{tasks.length} total
+                {runningCount > 0 ? `${runningCount} running · ` : ""}
+                {pendingCount > 0 ? `${pendingCount} pending · ` : ""}
+                {tasks.length} total
               </p>
             )}
           </div>
@@ -970,7 +840,7 @@ export default function AgentQueuePage() {
                   if (!confirm(`Delete all ${tasks.length} tasks? This cannot be undone.`)) return;
                   await api.clearAgentQueue();
                   setTasks([]);
-                  setPanel({ type: "none" });
+                  setSelectedId(null);
                 }}
                 className="p-1.5 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                 title="Clear all tasks"
@@ -978,13 +848,10 @@ export default function AgentQueuePage() {
                 <X size={14} />
               </button>
             )}
-            <button onClick={() => setPanel({ type: "create" })}
-              className="flex items-center gap-1 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">
-              <Plus size={12} /> New
-            </button>
           </div>
         </div>
 
+        {/* Task list */}
         <div className="flex-1 overflow-y-auto">
           {loading ? (
             <div className="p-6 text-center text-sm text-zinc-400">Loading…</div>
@@ -992,34 +859,33 @@ export default function AgentQueuePage() {
             <div className="p-8 text-center">
               <Bot size={32} className="text-zinc-300 mx-auto mb-3" />
               <p className="text-sm text-zinc-500 font-medium">No tasks yet</p>
-              <p className="text-xs text-zinc-400 mt-1">Start a conversation with the agent</p>
-              <button onClick={() => setPanel({ type: "create" })} className="mt-4 text-xs px-3 py-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors">
-                New task
-              </button>
+              <p className="text-xs text-zinc-400 mt-1">Write a prompt below to get started</p>
             </div>
           ) : (
             topLevelTasks.map((t) => (
-              <TaskCard key={t.id} task={t} selected={t.id === selectedId} onClick={() => setPanel({ type: "detail", taskId: t.id })} />
+              <TaskCard key={t.id} task={t} selected={t.id === selectedId} onClick={() => setSelectedId(t.id)} />
             ))
           )}
         </div>
+
+        {/* Inline composer — always at the bottom */}
+        <Composer
+          onCreated={handleCreated}
+          defaultRepoPath={defaultRepoPath}
+          defaultTicketId={defaultTicketId}
+        />
       </div>
 
-      {/* Right panel */}
-      {panelOpen && (
+      {/* Right: detail panel */}
+      {selectedTask && (
         <div className="flex-1 overflow-hidden bg-white">
-          {panel.type === "create" && (
-            <CreatePanel onCreated={handleCreated} onClose={() => setPanel({ type: "none" })} />
-          )}
-          {panel.type === "detail" && selectedTask && (
-            <DetailPanel
-              key={selectedTask.id}
-              task={selectedTask}
-              onClose={() => setPanel({ type: "none" })}
-              onRefresh={refreshSelected}
-              onTaskUpdated={handleTaskUpdated}
-            />
-          )}
+          <DetailPanel
+            key={selectedTask.id}
+            task={selectedTask}
+            onClose={() => setSelectedId(null)}
+            onRefresh={refreshSelected}
+            onTaskUpdated={handleTaskUpdated}
+          />
         </div>
       )}
     </div>

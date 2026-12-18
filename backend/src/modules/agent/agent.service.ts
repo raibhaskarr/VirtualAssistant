@@ -1204,8 +1204,34 @@ export async function commitAndPushTask(taskId: string, userId: string): Promise
 }
 
 export async function markTaskComplete(taskId: string, userId: string): Promise<TaskWithRuns> {
-  const task = await prisma.agentTask.findFirst({ where: { id: taskId, userId } });
+  const task = await prisma.agentTask.findFirst({
+    where: { id: taskId, userId },
+    include: { runs: true },
+  });
   if (!task) throw Object.assign(new Error("Task not found"), { statusCode: 404 });
+
+  // Clean up all worktrees for this task so disk space is reclaimed.
+  if (task.repoPath) {
+    const localRepoPath = fs.existsSync(task.repoPath)
+      ? task.repoPath
+      : path.join(REPO_BASE, task.repoPath.split("/").pop()?.replace(/\.git$/, "") ?? "repo");
+    try {
+      const { stdout: wtList } = await execAsync(`git -C "${localRepoPath}" worktree list --porcelain`).catch(() => ({ stdout: "" }));
+      const blocks = wtList.split("\n\n").filter(Boolean);
+      for (const run of task.runs) {
+        const branchName = (run as unknown as { branchName?: string }).branchName;
+        if (!branchName) continue;
+        const block = blocks.find((b) => b.includes(`refs/heads/${branchName}`));
+        const worktreePath = block?.split("\n").find((l) => l.startsWith("worktree "))?.replace("worktree ", "").trim();
+        if (worktreePath && fs.existsSync(worktreePath)) {
+          await execAsync(`git -C "${localRepoPath}" worktree remove --force "${worktreePath}"`).catch(() => {});
+          logger.info({ taskId, branchName, worktreePath }, "worktree removed on task complete");
+        }
+      }
+      await execAsync(`git -C "${localRepoPath}" worktree prune`).catch(() => {});
+    } catch { /* non-fatal */ }
+  }
+
   return prisma.agentTask.update({
     where: { id: taskId },
     data: { status: "DONE" },
