@@ -17,6 +17,7 @@ import { testRouter } from "./modules/test/test.routes";
 import { projectRouter } from "./modules/project/project.routes";
 import { mcpHttpRouter } from "./modules/mcp/mcp.http";
 import { openapiRouter } from "./modules/mcp/openapi";
+import { oauthRouter } from "./modules/mcp/oauth";
 
 export function createApp(): express.Express {
   const app = express();
@@ -32,8 +33,10 @@ export function createApp(): express.Express {
 
   // MCP HTTP transport (remote Claude / ChatGPT). No /api prefix — MCP clients connect directly.
   app.use(mcpHttpRouter);
-  // OpenAPI spec for ChatGPT Custom GPT Actions
+  // OpenAPI spec for ChatGPT plugin
   app.use(openapiRouter);
+  // OAuth 2.1 Authorization Code + PKCE server for ChatGPT MCP plugin
+  app.use(oauthRouter);
 
   app.use("/api", healthRouter);
   app.use("/api", authRouter);

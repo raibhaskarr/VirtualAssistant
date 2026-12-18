@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import jwt from "jsonwebtoken";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -321,19 +322,33 @@ async function resolveMcpUser(): Promise<string | null> {
 
 export const mcpHttpRouter = Router();
 
-// MCP API key guard — independent of requireAuth (the MCP /mcp endpoint is not under /api)
+// MCP auth guard — accepts two credential types:
+//   1. Raw MCP_API_KEY  (Claude Desktop, Cursor, direct API calls via X-Api-Key or Bearer)
+//   2. JWT issued by /oauth/token  (ChatGPT plugin via OAuth 2.1 flow)
 function mcpAuth(req: Request, res: Response, next: () => void) {
   if (!env.MCP_API_KEY) {
     res.status(503).json({ error: "MCP_API_KEY not configured on this server." });
     return;
   }
-  const key = req.headers["x-api-key"] as string | undefined
-    ?? (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7) : undefined);
-  if (key !== env.MCP_API_KEY) {
-    res.status(401).json({ error: "Invalid MCP API key." });
+  const token =
+    (req.headers["x-api-key"] as string | undefined) ??
+    (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7) : undefined);
+
+  if (!token) {
+    res.status(401).json({ error: "Authentication required." });
     return;
   }
-  next();
+
+  // Accept raw API key
+  if (token === env.MCP_API_KEY) { next(); return; }
+
+  // Accept short-lived JWT from /oauth/token
+  try {
+    const payload = jwt.verify(token, env.JWT_SECRET) as { sub?: string };
+    if (payload.sub === "mcp") { next(); return; }
+  } catch { /* fall through to 401 */ }
+
+  res.status(401).json({ error: "Invalid credentials." });
 }
 
 mcpHttpRouter.post("/mcp", mcpAuth, async (req: Request, res: Response) => {

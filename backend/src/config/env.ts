@@ -20,6 +20,8 @@ const EnvSchema = z.object({
   GITHUB_ASSIGNEE_LOGIN: z.string().optional(),
   MCP_API_KEY: z.string().min(32).optional(),
   PUBLIC_URL: z.string().url().optional(),
+  OAUTH_CLIENT_ID: z.string().optional(),
+  OAUTH_CLIENT_SECRET: z.string().optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
