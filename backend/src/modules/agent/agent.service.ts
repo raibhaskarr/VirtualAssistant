@@ -461,12 +461,16 @@ async function executeRun(task: AgentTask, run: AgentRun, permissionMode?: strin
       : phase === "review" ? REVIEW_ALLOWED_TOOLS
       : IMPLEMENT_ALLOWED_TOOLS;
 
-    // For implement phase: inject a system prompt that forbids mid-run questions.
-    // Claude sometimes outputs "Should I commit?" or "Please allow edits" even with
-    // --permission-mode auto, stalling a headless run indefinitely.
-    const systemPrompt = phase === "implement"
-      ? "You are running fully non-interactively in an automated pipeline. You have FULL permission to read, edit, write, commit, and push files — no additional approval is needed. NEVER ask for user confirmation, permission, or input of any kind. NEVER output phrases like 'should I', 'please allow', 'do you want me to', or 'shall I'. Make all decisions yourself and proceed immediately without pausing."
-      : undefined;
+    // Inject system prompt based on phase:
+    // - implement: forbid mid-run questions (agent runs fully non-interactively)
+    // - plan (auto-dispatch): instruct agent to include VERDICT line for trivial/proposal routing
+    const taskRecord = await prisma.agentTask.findUnique({ where: { id: task.id }, select: { autoDispatch: true } }).catch(() => null);
+    const systemPrompt =
+      phase === "implement"
+        ? "You are running fully non-interactively in an automated pipeline. You have FULL permission to read, edit, write, commit, and push files — no additional approval is needed. NEVER ask for user confirmation, permission, or input of any kind. NEVER output phrases like 'should I', 'please allow', 'do you want me to', or 'shall I'. Make all decisions yourself and proceed immediately without pausing."
+        : phase === "plan" && taskRecord?.autoDispatch
+          ? PLAN_SYSTEM_PROMPT_QUEUE
+          : undefined;
 
     const abortController = new AbortController();
     activeRunControllers.set(run.id, abortController);
@@ -516,6 +520,24 @@ async function executeRun(task: AgentTask, run: AgentRun, permissionMode?: strin
     });
 
     logger.info({ runId: run.id, agent: run.agent, success: result.success }, "agent run done");
+
+    // Post-plan hook: for auto-dispatched tasks, parse verdict and either
+    // proceed straight to implement (trivial) or await user approval (proposal).
+    if (phase === "plan" && result.success) {
+      const taskRecord = await prisma.agentTask.findUnique({ where: { id: task.id } });
+      if (taskRecord?.autoDispatch) {
+        const verdict = extractVerdict(result.stdout);
+        if (verdict === "trivial") {
+          logger.info({ taskId: task.id }, "auto-dispatch: verdict trivial → starting implement run");
+          await autoStartImplementRun(task.id, run.agent as AgentName);
+        } else {
+          logger.info({ taskId: task.id }, "auto-dispatch: verdict proposal → awaiting approval");
+          await prisma.agentTask.update({ where: { id: task.id }, data: { status: "PENDING_APPROVAL" } });
+          // Kick the queue so the next waiting task can start
+          void runQueueStep();
+        }
+      }
+    }
   } catch (err) {
     activeRunControllers.delete(run.id);
     const message = err instanceof Error ? err.message : String(err);
@@ -1240,4 +1262,145 @@ export async function markTaskComplete(taskId: string, userId: string): Promise<
       subTasks: { include: { runs: { orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "asc" } },
     },
   }) as unknown as TaskWithRuns;
+}
+
+// ── Verdict parsing ───────────────────────────────────────────────────────────
+
+/**
+ * Extract VERDICT: trivial|proposal from the agent's plan output.
+ * The plan system prompt instructs the agent to include this on its own line.
+ * Falls back to "proposal" (safe default — always ask) when not found.
+ */
+function extractVerdict(stdout: string): "trivial" | "proposal" {
+  const lines = stdout.split("\n");
+  for (const line of lines.reverse()) {
+    const m = line.match(/VERDICT\s*:\s*(trivial|proposal)/i);
+    if (m) return m[1].toLowerCase() as "trivial" | "proposal";
+  }
+  return "proposal"; // safe default
+}
+
+/** Start an implement run for a task (used after auto-dispatch trivial verdict). */
+async function autoStartImplementRun(taskId: string, agent: AgentName): Promise<void> {
+  const task = await prisma.agentTask.findUnique({
+    where: { id: taskId },
+    include: { runs: { orderBy: { createdAt: "asc" } } },
+  });
+  if (!task) return;
+
+  const planRun = [...task.runs].reverse().find((r) => r.phase === "plan" && r.status === "SUCCEEDED");
+  const planResult = planRun ? extractResultText(planRun.stdout) : null;
+  const implementDescription = planResult
+    ? `Implement the following plan. You have full read/write access.\n\n## Plan\n${planResult}`
+    : `${task.description}\n\nImplement the changes now. You have full read/write access.`;
+
+  const updated = await prisma.agentTask.update({
+    where: { id: taskId },
+    data: {
+      status: "PENDING",
+      runs: { create: [{ agent, phase: "implement", status: "PENDING" }] },
+    },
+    include: { runs: { orderBy: { createdAt: "asc" } } },
+  });
+
+  const newRun = updated.runs.find((r) => r.phase === "implement" && r.status === "PENDING");
+  if (newRun) {
+    dispatchTask({ ...updated, description: implementDescription, runs: [newRun] }).catch((err) => {
+      logger.error({ err, taskId }, "auto-implement dispatch crashed");
+    });
+  }
+}
+
+// ── Queue runner ──────────────────────────────────────────────────────────────
+
+const PLAN_SYSTEM_PROMPT_QUEUE =
+  `You are analysing a software ticket to decide how to proceed.\n` +
+  `1. Read the description carefully.\n` +
+  `2. Explore the codebase to understand context (use Read/Grep/Glob freely).\n` +
+  `3. Produce a clear, step-by-step implementation plan.\n` +
+  `4. At the very end of your response, output EXACTLY one line:\n` +
+  `   VERDICT: trivial   (if the change is small, well-defined, < ~50 LOC, no architectural risk)\n` +
+  `   VERDICT: proposal  (if requirements are unclear, the change is large, or carries risk)\n` +
+  `Do NOT make any code changes — read-only analysis only.`;
+
+export async function runQueueStep(): Promise<void> {
+  // Find all QUEUED tasks, oldest first
+  const queued = await prisma.agentTask.findMany({
+    where: { status: "QUEUED", parentTaskId: null },
+    orderBy: { createdAt: "asc" },
+  });
+  if (queued.length === 0) return;
+
+  // Group by userId; for each user, only start a task if none is currently RUNNING
+  const byUser = new Map<string, typeof queued[number]>();
+  for (const t of queued) {
+    if (!byUser.has(t.userId)) byUser.set(t.userId, t); // oldest per user
+  }
+
+  for (const [userId, task] of byUser) {
+    const running = await prisma.agentTask.count({
+      where: { userId, status: { in: ["RUNNING", "PENDING"] } },
+    });
+    if (running > 0) continue;
+
+    // Mark RUNNING and create plan run
+    const run = await prisma.agentRun.create({
+      data: { taskId: task.id, agent: task.agentName as AgentName, phase: "plan", status: "PENDING" },
+    });
+    await prisma.agentTask.update({ where: { id: task.id }, data: { status: "RUNNING" } });
+
+    logger.info({ taskId: task.id, userId }, "queue runner: dispatching plan run");
+
+    const taskWithRuns: TaskWithRuns = {
+      ...(task as unknown as AgentTask & { autoDispatch: boolean }),
+      runs: [run],
+      subTasks: [],
+    } as unknown as TaskWithRuns;
+
+    // Override description with plan-focused prompt; autoDispatch flag triggers post-plan logic
+    dispatchTask({
+      ...taskWithRuns,
+      description: `${task.description}\n\nREMINDER: This is a plan-only analysis. Do NOT make any code changes.`,
+    }, undefined).catch((err) => {
+      logger.error({ err, taskId: task.id }, "queue runner: plan dispatch crashed");
+      prisma.agentTask.update({ where: { id: task.id }, data: { status: "FAILED" } }).catch(() => {});
+    });
+  }
+}
+
+/** Start the per-user queue runner. Called once at app startup. */
+export function startQueueRunner(): void {
+  const INTERVAL_MS = 20_000;
+  setInterval(() => { runQueueStep().catch((err) => logger.error({ err }, "queue runner error")); }, INTERVAL_MS);
+  logger.info({ intervalMs: INTERVAL_MS }, "agent queue runner started");
+}
+
+// ── Auto-create a QUEUED task when a ticket is created with a repo ────────────
+
+export async function queueAgentTaskForTicket(
+  ticket: { id: string; userId: string; title: string; body: string | null; number: number },
+  repoPath: string,
+): Promise<void> {
+  const number = await (async () => {
+    const last = await prisma.agentTask.findFirst({ where: { userId: ticket.userId }, orderBy: { number: "desc" }, select: { number: true } });
+    return (last?.number ?? 0) + 1;
+  })();
+
+  const task = await prisma.agentTask.create({
+    data: {
+      number,
+      userId: ticket.userId,
+      title: ticket.title,
+      description: ticket.body ?? ticket.title,
+      repoPath,
+      agentName: "claude-code",
+      ticketId: ticket.id,
+      status: "QUEUED",
+      autoDispatch: true,
+    } as never,
+  });
+
+  logger.info({ taskId: task.id, ticketId: ticket.id }, "queued agent task for ticket");
+  // Kick the queue immediately in case no other task is running
+  void runQueueStep();
 }

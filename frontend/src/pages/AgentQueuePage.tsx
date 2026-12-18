@@ -11,11 +11,13 @@ const AGENT_OPTIONS: { value: AgentName; label: string; color: string }[] = [
 ];
 
 const STATUS_STYLES: Record<string, string> = {
-  PENDING:   "bg-zinc-100 text-zinc-600",
-  RUNNING:   "bg-blue-100 text-blue-700",
-  DONE:      "bg-emerald-100 text-emerald-700",
-  SUCCEEDED: "bg-emerald-100 text-emerald-700",
-  FAILED:    "bg-red-100 text-red-700",
+  QUEUED:           "bg-zinc-100 text-zinc-500",
+  PENDING:          "bg-zinc-100 text-zinc-600",
+  RUNNING:          "bg-blue-100 text-blue-700",
+  PENDING_APPROVAL: "bg-amber-100 text-amber-700",
+  DONE:             "bg-emerald-100 text-emerald-700",
+  SUCCEEDED:        "bg-emerald-100 text-emerald-700",
+  FAILED:           "bg-red-100 text-red-700",
 };
 
 function timeAgo(iso: string) {
@@ -384,7 +386,7 @@ function TaskCard({ task, selected, onClick }: { task: AgentTask; selected: bool
   return (
     <button onClick={onClick} className={cn("w-full text-left px-4 py-3 border-b border-zinc-100 hover:bg-zinc-50 transition-colors", selected && "bg-indigo-50 border-l-2 border-l-indigo-500")}>
       <div className="flex items-start gap-2 mb-1.5">
-        <Bot size={14} className={cn("shrink-0 mt-0.5", isRunning ? "text-blue-500 animate-pulse" : "text-zinc-400")} />
+        <Bot size={14} className={cn("shrink-0 mt-0.5", isRunning ? "text-blue-500 animate-pulse" : task.status === "QUEUED" ? "text-zinc-400 animate-pulse" : task.status === "PENDING_APPROVAL" ? "text-amber-500" : "text-zinc-400")} />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
             <span className="text-xs font-mono text-zinc-400">{taskLabel(task)}</span>
@@ -555,23 +557,26 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [completing, setCompleting] = useState(false);
+  const [approving, setApproving] = useState(false);
   const [resuming, setResuming] = useState<string | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const isActive = task.status === "RUNNING" || task.status === "PENDING";
-  const isDone = !isActive;
+  const isQueued = task.status === "QUEUED";
+  const isPendingApproval = task.status === "PENDING_APPROVAL";
+  const isDone = !isActive && !isQueued && !isPendingApproval;
   const hasSession = task.runs.some((r) => r.sessionId);
   const hasBranch = task.runs.some((r) => r.branchName) ||
     (task.subTasks ?? []).some((sub) => sub.runs.some((r) => r.branchName));
   const implementSucceeded = task.runs.some((r) => r.phase === "implement" && (r.status === "SUCCEEDED" || r.branchName));
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive && !isQueued) return;
     setPolling(true);
-    const id = setInterval(() => { onRefresh(); }, 3000);
+    const id = setInterval(() => { onRefresh(); }, isQueued ? 10000 : 3000);
     return () => { clearInterval(id); setPolling(false); };
-  }, [isActive, onRefresh]);
+  }, [isActive, isQueued, onRefresh]);
 
   useEffect(() => {
     if (threadRef.current) {
@@ -612,6 +617,17 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to stop agent");
     } finally { setStopping(false); }
+  };
+
+  const handleApprove = async () => {
+    if (approving) return;
+    setApproving(true);
+    try {
+      const { task: updated } = await api.approveAgentTask(task.id);
+      onTaskUpdated(updated);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to approve task");
+    } finally { setApproving(false); }
   };
 
   const handleComplete = async () => {
@@ -708,6 +724,27 @@ function DetailPanel({ task, onClose, onRefresh, onTaskUpdated }: { task: AgentT
 
       {/* Action area */}
       <div className="shrink-0 border-t border-zinc-200 bg-white px-4 py-3 space-y-2">
+        {/* Queued indicator */}
+        {isQueued && (
+          <div className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-zinc-50 border border-zinc-200 text-zinc-500 rounded-xl text-sm">
+            <RefreshCw size={14} className="text-zinc-400" /> Waiting in queue…
+          </div>
+        )}
+
+        {/* Pending approval — agent proposed a plan, user must approve to implement */}
+        {isPendingApproval && (
+          <div className="space-y-2">
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              The agent has analysed this ticket and produced a proposal. Review the plan above, then approve to start implementation.
+            </p>
+            <button onClick={handleApprove} disabled={approving}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors">
+              {approving ? <RefreshCw size={14} className="animate-spin" /> : <CheckCircle size={14} />}
+              {approving ? "Starting implementation…" : "Approve — Start Implementation"}
+            </button>
+          </div>
+        )}
+
         {/* Stop — only while running */}
         {isActive && (
           <button onClick={handleStop} disabled={stopping}

@@ -56,8 +56,10 @@ model Entry {
 }
 
 enum AgentTaskStatus {
-  PENDING
-  RUNNING
+  QUEUED           // waiting in per-user queue; no run yet
+  PENDING          // run created, about to dispatch
+  RUNNING          // agent actively working
+  PENDING_APPROVAL // plan done; waiting for user to approve implement
   DONE
   FAILED
 }
@@ -85,6 +87,7 @@ model AgentTask {
   githubIssueNumber Int?
   githubIssueUrl    String?
   githubRepo        String?
+  autoDispatch  Boolean         @default(false)  // auto-approve plan → implement for queue-created tasks
   status        AgentTaskStatus @default(PENDING)
   parentTaskId  String?         @db.Uuid
   parentTask    AgentTask?      @relation("SubTasks", fields: [parentTaskId], references: [id], onDelete: SetNull)
@@ -177,6 +180,7 @@ model Ticket {
   labels          String[]        @default([])
   milestone       String?
   assigneeEmails  String[]        @default([])
+  repoPath        String?         // repo path/URL for auto agent-task creation
   linkedPrUrl     String?
   linkedBranch    String?
   estimatePoints  Int?

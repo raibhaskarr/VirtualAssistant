@@ -172,7 +172,7 @@ export interface Project {
 }
 
 export type AgentName = "claude-code" | "codex" | "gemini-cli";
-export type AgentTaskStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED";
+export type AgentTaskStatus = "QUEUED" | "PENDING" | "RUNNING" | "PENDING_APPROVAL" | "DONE" | "FAILED";
 export type AgentRunStatus = "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED";
 
 export interface AgentRun {
@@ -381,6 +381,7 @@ export const api = {
     labels?: string[];
     assigneeEmails?: string[];
     estimatePoints?: number;
+    repoPath?: string;
   }) => request<{ ticket: Ticket }>("/tickets", { method: "POST", body: JSON.stringify(data) }),
 
   updateTicket: (id: string, data: {

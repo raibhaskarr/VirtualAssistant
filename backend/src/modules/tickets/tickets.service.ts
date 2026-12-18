@@ -13,6 +13,7 @@ export interface CreateTicketInput {
   priority?: TicketPriority;
   linkedBranch?: string;
   estimatePoints?: number;
+  repoPath?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -48,7 +49,7 @@ async function nextNumber(userId: string): Promise<number> {
 
 export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
   const number = await nextNumber(input.userId);
-  return prisma.ticket.create({
+  const ticket = await prisma.ticket.create({
     data: {
       number,
       userId: input.userId,
@@ -61,8 +62,19 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
       priority: input.priority ?? "MEDIUM",
       linkedBranch: input.linkedBranch ?? null,
       estimatePoints: input.estimatePoints ?? null,
+      repoPath: input.repoPath ?? null,
     },
   });
+
+  // Auto-create a QUEUED agent task when the ticket has a repo and description.
+  if (input.repoPath && input.body?.trim()) {
+    const { queueAgentTaskForTicket } = await import("../agent/agent.service");
+    await queueAgentTaskForTicket(ticket, input.repoPath).catch((err) => {
+      console.error("Failed to queue agent task for ticket", ticket.id, err);
+    });
+  }
+
+  return ticket;
 }
 
 export async function listTickets(input: ListTicketsInput): Promise<Ticket[]> {

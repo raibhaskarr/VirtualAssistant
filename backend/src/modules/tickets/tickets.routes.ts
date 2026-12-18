@@ -32,6 +32,7 @@ const CreateTicketSchema = z.object({
   milestone: z.string().optional(),
   assigneeEmails: z.array(z.string().email()).optional(),
   estimatePoints: z.number().int().positive().optional(),
+  repoPath: z.string().min(1).optional(),
 });
 
 const UpdateTicketSchema = z.object({
