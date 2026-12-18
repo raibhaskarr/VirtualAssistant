@@ -219,7 +219,8 @@ function PrPanel({ task }: { task: AgentTask }) {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(() => {
     const { result } = parseClaudeOutput(implementRun?.stdout ?? "");
-    return { title: task.title, body: result ?? "", baseBranch: "develop" };
+    const closes = task.githubIssueNumber ? `\n\nCloses #${task.githubIssueNumber}` : "";
+    return { title: task.title, body: (result ?? "") + closes, baseBranch: "develop" };
   });
   const [selectedReviewers, setSelectedReviewers] = useState<string[]>([]);
   const [collaborators, setCollaborators] = useState<{ login: string; avatarUrl: string }[]>([]);
