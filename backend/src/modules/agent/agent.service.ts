@@ -414,9 +414,12 @@ async function executeRun(task: AgentTask, run: AgentRun, permissionMode?: strin
         // Branch exists but no live worktree → add worktree without -b (checkout existing branch).
         await execAsync(`git -C "${localRepoPath}" worktree add "${worktreePath}" "${branchName}"`);
       } else {
-        // Fresh task — create branch off develop (or main) so it's based on the latest.
-        const startPoint = await execAsync(`git -C "${localRepoPath}" rev-parse --verify develop 2>/dev/null`)
-          .then(() => "develop").catch(() => "main");
+        // Fresh task — fetch first so branch starts from actual remote HEAD, not stale local ref.
+        await execAsync(`git -C "${localRepoPath}" fetch origin`).catch(() => {});
+        const startPoint = await execAsync(`git -C "${localRepoPath}" rev-parse --verify origin/develop 2>/dev/null`)
+          .then(() => "origin/develop")
+          .catch(() => execAsync(`git -C "${localRepoPath}" rev-parse --verify origin/main 2>/dev/null`)
+            .then(() => "origin/main").catch(() => "HEAD"));
         await execAsync(`git -C "${localRepoPath}" worktree add -b "${branchName}" "${worktreePath}" "${startPoint}"`);
       }
     }
@@ -439,6 +442,8 @@ async function executeRun(task: AgentTask, run: AgentRun, permissionMode?: strin
     const flushInterval = setInterval(flushLive, 3000);
 
     const phase = (run.phase as AgentRunPhase) ?? "implement";
+    // Implement runs need git/gh/npm access — default to bypassPermissions unless caller overrides.
+    const effectivePermissionMode = permissionMode ?? (phase === "implement" ? "bypassPermissions" : "acceptEdits");
 
     let taskPrompt = task.description;
     if (phase === "review") {
@@ -471,7 +476,7 @@ async function executeRun(task: AgentTask, run: AgentRun, permissionMode?: strin
       timeoutMs: 2 * 60 * 60 * 1000, // 2 hours — complex tasks can take a while
       allowedTools,
       systemPrompt,
-      permissionMode,
+      permissionMode: effectivePermissionMode,
       onStdout: (chunk) => {
         liveStdout += chunk;
         dirty = true;
