@@ -92,6 +92,33 @@ agentRouter.get("/agent/tasks", async (req: Request, res: Response, next: NextFu
   }
 });
 
+// List agent tasks linked to a specific ticket — must be before /:id wildcard
+agentRouter.get("/agent/tasks/by-ticket/:ticketId", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const tasks = await listAgentTasksForTicket(req.params.ticketId, req.user!.id);
+    res.json({ tasks });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// List agent tasks linked to a GitHub issue URL — must be before /:id wildcard
+agentRouter.get("/agent/tasks/by-github-issue", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const issueUrl = typeof req.query["issueUrl"] === "string" ? req.query["issueUrl"] : null;
+    if (!issueUrl) return res.status(400).json({ error: "issueUrl query param required" });
+    const { prisma } = await import("../../config/prisma");
+    const tasks = await prisma.agentTask.findMany({
+      where: { userId: req.user!.id, githubIssueUrl: issueUrl } as never,
+      include: { runs: { orderBy: { createdAt: "asc" } }, subTasks: { include: { runs: { orderBy: { createdAt: "asc" } } } } },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json({ tasks });
+  } catch (err) {
+    next(err);
+  }
+});
+
 agentRouter.get("/agent/tasks/:id", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const task = await getAgentTask(req.params.id, req.user!.id);
@@ -162,33 +189,6 @@ agentRouter.post("/agent/tasks/:id/pr", async (req: Request, res: Response, next
       reviewers: Array.isArray(reviewers) ? reviewers.filter(Boolean) : [],
     });
     res.status(201).json(result);
-  } catch (err) {
-    next(err);
-  }
-});
-
-// List agent tasks linked to a specific ticket
-agentRouter.get("/agent/tasks/by-ticket/:ticketId", async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const tasks = await listAgentTasksForTicket(req.params.ticketId, req.user!.id);
-    res.json({ tasks });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// List agent tasks linked to a GitHub issue URL
-agentRouter.get("/agent/tasks/by-github-issue", async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const issueUrl = typeof req.query["issueUrl"] === "string" ? req.query["issueUrl"] : null;
-    if (!issueUrl) return res.status(400).json({ error: "issueUrl query param required" });
-    const { prisma } = await import("../../config/prisma");
-    const tasks = await prisma.agentTask.findMany({
-      where: { userId: req.user!.id, githubIssueUrl: issueUrl } as never,
-      include: { runs: { orderBy: { createdAt: "asc" } }, subTasks: { include: { runs: { orderBy: { createdAt: "asc" } } } } },
-      orderBy: { createdAt: "desc" },
-    });
-    res.json({ tasks });
   } catch (err) {
     next(err);
   }
