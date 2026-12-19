@@ -84,6 +84,8 @@ jobs:
           AZURE_KEYVAULT_URL: ${{ secrets.AZURE_KEYVAULT_URL }}
           MCP_API_KEY: ${{ secrets.MCP_API_KEY }}
           PUBLIC_URL: ${{ secrets.PUBLIC_URL }}
+          OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+          OAUTH_CLIENT_SECRET: ${{ secrets.OAUTH_CLIENT_SECRET }}
         run: |
           {
             echo "NODE_ENV=production"
@@ -91,17 +93,19 @@ jobs:
             echo "DATABASE_URL=${DATABASE_URL}"
             echo "JWT_SECRET=${JWT_SECRET}"
             echo "ADMIN_TOKEN=${ADMIN_TOKEN}"
-            [ -n "${MCP_USER_EMAIL}" ]     && echo "MCP_USER_EMAIL=${MCP_USER_EMAIL}"         || true
-            [ -n "${WEBHOOK_SECRET}" ]     && echo "WEBHOOK_SECRET=${WEBHOOK_SECRET}"         || true
-            [ -n "${VOYAGE_API_KEY}" ]     && echo "VOYAGE_API_KEY=${VOYAGE_API_KEY}"         || true
-            [ -n "${GH_INGEST_TOKEN}" ]    && echo "GITHUB_TOKEN=${GH_INGEST_TOKEN}"          || true
-            [ -n "${MS_TENANT_ID}" ]       && echo "MS_TENANT_ID=${MS_TENANT_ID}"             || true
-            [ -n "${MS_CLIENT_ID}" ]       && echo "MS_CLIENT_ID=${MS_CLIENT_ID}"             || true
-            [ -n "${MS_CLIENT_SECRET}" ]   && echo "MS_CLIENT_SECRET=${MS_CLIENT_SECRET}"     || true
-            [ -n "${MS_REFRESH_TOKEN}" ]   && echo "MS_REFRESH_TOKEN=${MS_REFRESH_TOKEN}"     || true
-            [ -n "${AZURE_KEYVAULT_URL}" ] && echo "AZURE_KEYVAULT_URL=${AZURE_KEYVAULT_URL}" || true
-            [ -n "${MCP_API_KEY}" ]        && echo "MCP_API_KEY=${MCP_API_KEY}"               || true
-            [ -n "${PUBLIC_URL}" ]         && echo "PUBLIC_URL=${PUBLIC_URL}"                 || true
+            [ -n "${MCP_USER_EMAIL}" ]       && echo "MCP_USER_EMAIL=${MCP_USER_EMAIL}"           || true
+            [ -n "${WEBHOOK_SECRET}" ]       && echo "WEBHOOK_SECRET=${WEBHOOK_SECRET}"           || true
+            [ -n "${VOYAGE_API_KEY}" ]       && echo "VOYAGE_API_KEY=${VOYAGE_API_KEY}"           || true
+            [ -n "${GH_INGEST_TOKEN}" ]      && echo "GITHUB_TOKEN=${GH_INGEST_TOKEN}"            || true
+            [ -n "${MS_TENANT_ID}" ]         && echo "MS_TENANT_ID=${MS_TENANT_ID}"               || true
+            [ -n "${MS_CLIENT_ID}" ]         && echo "MS_CLIENT_ID=${MS_CLIENT_ID}"               || true
+            [ -n "${MS_CLIENT_SECRET}" ]     && echo "MS_CLIENT_SECRET=${MS_CLIENT_SECRET}"       || true
+            [ -n "${MS_REFRESH_TOKEN}" ]     && echo "MS_REFRESH_TOKEN=${MS_REFRESH_TOKEN}"       || true
+            [ -n "${AZURE_KEYVAULT_URL}" ]   && echo "AZURE_KEYVAULT_URL=${AZURE_KEYVAULT_URL}"   || true
+            [ -n "${MCP_API_KEY}" ]          && echo "MCP_API_KEY=${MCP_API_KEY}"                 || true
+            [ -n "${PUBLIC_URL}" ]           && echo "PUBLIC_URL=${PUBLIC_URL}"                   || true
+            [ -n "${OAUTH_CLIENT_ID}" ]      && echo "OAUTH_CLIENT_ID=${OAUTH_CLIENT_ID}"         || true
+            [ -n "${OAUTH_CLIENT_SECRET}" ]  && echo "OAUTH_CLIENT_SECRET=${OAUTH_CLIENT_SECRET}" || true
             echo "CLAUDE_BINARY=/home/tsadmin/.npm-global/bin/claude"
             echo "CLAUDE_USE_SUBSCRIPTION=true"
             echo "GITHUB_ASSIGNEE_LOGIN=raibhaskarr"
